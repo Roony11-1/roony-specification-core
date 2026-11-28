@@ -52,10 +52,11 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 * Operadores de comparación y filtrado.
 * Soporte para filtros de uno o múltiples valores.
 * Soporte para propiedades anidadas.
-* Aliases para nombres de propiedades.
 * Conversión de valores a tipos Java.
 * Validación de sintaxis y valores.
 * Excepciones específicas mediante `FilterException`.
+* Parser y conversor extensibles mediante `IFilterParser` e `IValueConverter`.
+* Ejecutor de referencia en memoria (`InMemoryFilter`) para pruebas y prototipos.
 * Sin dependencia de Spring.
 * Diseñado para ser utilizado por diferentes adaptadores de persistencia.
 
@@ -67,24 +68,80 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 <dependency>
     <groupId>io.github.roony11-1</groupId>
     <artifactId>roony-specification-core</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
-La versión de JPA utilizada por la aplicación debe ser proporcionada por el consumidor cuando corresponda.
+Requiere Java 21. El core no tiene dependencias de runtime.
+
+> 2.0.0 todavía no está publicada en Maven Central (límite mensual de publicación).
+> Mientras tanto puede instalarse localmente desde el repositorio:
+>
+> ```powershell
+> git clone https://github.com/Roony11-1/roony-specification-core.git
+> cd roony-specification-core
+> mvn clean install -Dgpg.skip=true
+> ```
+>
+> A partir de ahí la dependencia anterior se resuelve desde el repositorio local de Maven.
 
 ## Uso rápido
 
 Una condición puede representarse a partir de un campo y su valor:
 
 ```java
-List<FilterCondition> conditions = new ArrayList<>();
+import io.github.roony11_1.specification.core.filter.FilterCondition;
+import io.github.roony11_1.specification.core.filter.FilterConditions;
+import io.github.roony11_1.specification.core.parser.DefaultFilterParser;
+import io.github.roony11_1.specification.core.parser.IFilterParser;
 
-FilterParser.parseAndAdd(
-        "precio",
-        "gte|100",
-        conditions
+IFilterParser parser = DefaultFilterParser.withDefaults();
+
+FilterConditions conditions = new FilterConditions();
+
+parser.parse("precio", "gte|100")
+        .ifPresent(conditions::add);
+```
+
+`parse` devuelve un `Optional<FilterCondition>`: se vacía cuando el valor no representa un filtro (por ejemplo, `null` o cadena vacía).
+
+### Ejemplo con una lista
+
+Supongamos un objeto de dominio con tres campos:
+
+```java
+public record Producto(String nombre, Integer precio, String estado) {}
+```
+
+Se puede construir una lista de condiciones y aplicarla sobre una lista de objetos:
+
+```java
+import java.util.List;
+
+import io.github.roony11_1.specification.core.filter.FilterCondition;
+import io.github.roony11_1.specification.core.filter.FilterConditions;
+import io.github.roony11_1.specification.core.memory.InMemoryFilter;
+import io.github.roony11_1.specification.core.parser.DefaultFilterParser;
+import io.github.roony11_1.specification.core.parser.IFilterParser;
+
+List<Producto> productos = List.of(
+        new Producto("Teclado", 120, "ACTIVO"),
+        new Producto("Mouse", 80, "INACTIVO"),
+        new Producto("Monitor", 300, "ACTIVO")
 );
+
+IFilterParser parser = DefaultFilterParser.withDefaults();
+
+List<FilterCondition> filtros = List.of(
+        parser.parse("nombre", "like|Teclado").orElseThrow(),
+        parser.parse("precio", "gte|100").orElseThrow(),
+        parser.parse("estado", "eq|ACTIVO").orElseThrow()
+);
+
+FilterConditions conditions = new FilterConditions(filtros);
+
+List<Producto> filtrados = new InMemoryFilter().filter(productos, conditions);
+// [Producto[nombre=Teclado, precio=120, estado=ACTIVO]]
 ```
 
 Las condiciones pueden posteriormente ser entregadas a un adaptador de persistencia:
@@ -145,11 +202,15 @@ estado IN (ACTIVO, INACTIVO)
 precio BETWEEN 100 AND 1000
 ```
 
-Si un valor contiene `|` como parte de su contenido y no como operador, debe utilizarse su representación URL encoded:
+Si un valor contiene `|` como parte de su contenido y no como separador de operador, debe escaparse con una barra invertida:
 
 ```text
-%7C
+nombre=like|A\|B
 ```
+
+representa el valor `A|B`. Para incluir una barra invertida literal se escribe `\\`.
+
+En query parameters reales la barra invertida viaja codificada (`%5C`), pero el parser siempre interpreta el escape con `\`, no con `%7C`.
 
 ## Operadores
 
@@ -179,7 +240,14 @@ IS_NULL
 IS_NOT_NULL
 ```
 
-son operadores unarios y no requieren un valor.
+son operadores unarios y no requieren un valor. En la sintaxis del core se escriben con el separador `|` y sin contenido detrás:
+
+```text
+activo=is_null|
+activo=is_not_null|
+```
+
+El `|` es obligatorio: `activo=is_null` (sin separador) se interpreta como igualdad con el texto `is_null`.
 
 Mientras que:
 
@@ -193,18 +261,35 @@ requiere dos valores.
 
 Los valores provenientes de entradas externas suelen representarse inicialmente como `String`.
 
-`ValueConverter` permite convertir estos valores al tipo Java correspondiente.
+`IValueConverter` define la conversión al tipo Java correspondiente y `DefaultValueConverter` es la implementación por defecto:
+
+```java
+import java.util.List;
+
+import io.github.roony11_1.specification.core.converter.DefaultValueConverter;
+import io.github.roony11_1.specification.core.converter.IValueConverter;
+
+IValueConverter converter = new DefaultValueConverter();
+
+Object precio = converter.convert(Integer.class, "100");        // 100
+List<Object> ids = converter.convertList(Long.class, "1,2,3");  // [1, 2, 3]
+```
 
 Entre los tipos soportados se encuentran:
 
-* `Integer`
-* `Long`
-* `Double`
-* `Float`
-* `Boolean`
+* `Integer` / `int`
+* `Long` / `long`
+* `Short` / `short`
+* `Byte` / `byte`
+* `Double` / `double`
+* `Float` / `float`
+* `BigDecimal`
+* `BigInteger`
+* `Boolean` / `boolean`
 * `Enum`
 * `LocalDate`
 * `LocalDateTime`
+* `LocalTime`
 * `Instant`
 * `OffsetDateTime`
 * `UUID`
@@ -213,6 +298,8 @@ Entre los tipos soportados se encuentran:
 Las fechas y horas utilizan formatos compatibles con ISO-8601.
 
 Cuando un valor no puede convertirse correctamente, se genera un `FilterException` con información sobre el error.
+
+El conversor es extensible: `DefaultValueConverter(List<IValueParser>)` permite registrar parsers propios para tipos adicionales.
 
 ## Campos anidados
 
@@ -234,48 +321,79 @@ Esto permite expresar filtros sobre propiedades pertenecientes a estructuras o r
 
 ## Aliases
 
-Los aliases permiten exponer nombres diferentes a los nombres reales de las propiedades.
+El core no resuelve aliases: recibe el nombre de campo ya resuelto por la capa de entrada.
 
-Por ejemplo:
-
-```java
-.withAliases(Map.of(
-        "cat", "categoria",
-        "edad", "cliente.edad"
-))
-```
-
-permite utilizar:
-
-```text
-cat=ELECTRONICA
-edad=gte|18
-```
-
-mientras que internamente las condiciones hacen referencia a:
-
-```text
-categoria
-cliente.edad
-```
-
-Esto permite desacoplar el contrato externo de la estructura interna de las entidades.
+La traducción de aliases pertenece a `roony-specification-query-params` (`QueryParamsFilterParser.parse(params, aliases)`).
 
 ## Construcción manual
 
 Las condiciones también pueden construirse directamente sin utilizar una cadena de query parameters:
 
 ```java
-List<FilterCondition> conditions = new ArrayList<>();
+import java.util.List;
 
-FilterParser.parseAndAdd(
-        "precio",
-        "gte|18",
-        conditions
+import io.github.roony11_1.specification.core.filter.FilterCondition;
+import io.github.roony11_1.specification.core.filter.FilterConditions;
+import io.github.roony11_1.specification.core.filter.FilterOperator;
+
+FilterConditions conditions = FilterConditions.of(
+        new FilterCondition("precio", FilterOperator.GTE, "100"),
+        new FilterCondition("estado", FilterOperator.IN, "ACTIVO,INACTIVO")
 );
+
+// O con una List:
+List<FilterCondition> filtros = List.of(
+        new FilterCondition("nombre", FilterOperator.LIKE, "teclado"),
+        new FilterCondition("precio", FilterOperator.BETWEEN, "100", "300"),
+        new FilterCondition("estado", FilterOperator.IS_NOT_NULL, null)
+);
+
+FilterConditions fromList = new FilterConditions(filtros);
 ```
 
+El constructor de `FilterCondition` valida la aridad según `FilterOperator` (uno o dos valores, o ninguno para los unarios).
+
 Posteriormente estas condiciones pueden ser utilizadas por el adaptador correspondiente.
+
+## Ejecución en memoria
+
+`io.github.roony11_1.specification.core.memory.InMemoryFilter` es un ejecutor de referencia que aplica `FilterConditions` sobre una `List` sin ningún adaptador de persistencia. Útil para pruebas, prototipos y ejemplos; no sustituye a `roony-specification-jpa` en producción.
+
+```java
+import java.util.List;
+
+import io.github.roony11_1.specification.core.filter.FilterCondition;
+import io.github.roony11_1.specification.core.filter.FilterConditions;
+import io.github.roony11_1.specification.core.filter.FilterOperator;
+import io.github.roony11_1.specification.core.memory.InMemoryFilter;
+
+public record Producto(String nombre, Integer precio, String estado) {}
+
+List<Producto> productos = List.of(
+        new Producto("Teclado", 120, "ACTIVO"),
+        new Producto("Mouse", 80, "INACTIVO"),
+        new Producto("Monitor", 300, "ACTIVO")
+);
+
+FilterConditions conditions = FilterConditions.of(
+        new FilterCondition("precio", FilterOperator.GTE, "100"),
+        new FilterCondition("estado", FilterOperator.EQ, "ACTIVO")
+);
+
+List<Producto> filtrados = new InMemoryFilter().filter(productos, conditions);
+// [Producto[nombre=Teclado, precio=120, estado=ACTIVO],
+//  Producto[nombre=Monitor, precio=300, estado=ACTIVO]]
+```
+
+Comportamiento:
+
+* Las condiciones se combinan con `AND`; los 12 operadores están soportados.
+* Devuelve una lista inmutable nueva, conservando el orden original; los elementos `null` se ignoran.
+* Lista de condiciones vacía → devuelve todos los elementos no nulos.
+* Conversión de valores al tipo real del campo mediante `IValueConverter` (`new InMemoryFilter(converter)` permite inyectar uno propio).
+* Lectura de campos por nombre: componentes de `record`, getters (`getX()` / `isX()`) o campo declarado; rutas anidadas con puntos (`direccion.ciudad`).
+* Campo `null`: solo `IS_NULL` coincide.
+* Campo inexistente, valor no convertible o tipo no comparable → `FilterException`.
 
 ## Arquitectura
 
@@ -361,8 +479,27 @@ El proyecto utiliza versionado semántico mediante versiones publicadas en Maven
 La versión actual es:
 
 ```text
-1.1.0
+2.0.0
 ```
+
+## Migración desde 1.x
+
+2.0.0 es una major. Cambios incompatibles:
+
+| 1.x | 2.0.0 |
+| --- | --- |
+| `core.FilterCondition` | `core.filter.FilterCondition` |
+| `core.FilterConditions` | `core.filter.FilterConditions` |
+| `core.FilterOperator` | `core.filter.FilterOperator` |
+| `core.FilterException` | `core.exceptions.FilterException` |
+| `core.FilterParser.parseAndAdd(...)` | `core.parser.IFilterParser.parse(...)`, devuelve `Optional<FilterCondition>`; `DefaultFilterParser.withDefaults()` |
+| `core.ValueConverter` (static `convertValue` / `convertList`) | `core.converter.IValueConverter` + `core.converter.DefaultValueConverter` (instancia, `convert` / `convertList`) |
+| `.withAliases(...)` | los aliases se resuelven en `roony-specification-query-params` (`QueryParamsFilterParser.parse(params, aliases)`) |
+| `FilterException` sin clasificación | `FilterException.getCode()` (`FilterErrorCode`), `getField()`, `getDetail()` |
+
+2.0.0 requiere Java 21.
+
+Los operadores de filtro (`eq`, `neq`, `like`, `ilike`, `gt`, `gte`, `lt`, `lte`, `in`, `between`, `is_null`, `is_not_null`, en mayúsculas o minúsculas) no cambian. 2.0.0 añade el escape `\|` (y `\\`) para valores que contienen `|`.
 
 ## Licencia
 
