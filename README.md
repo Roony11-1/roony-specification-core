@@ -321,9 +321,180 @@ Esto permite expresar filtros sobre propiedades pertenecientes a estructuras o r
 
 ## Aliases
 
-El core no resuelve aliases: recibe el nombre de campo ya resuelto por la capa de entrada.
+`DefaultFilterParser` no resuelve aliases: recibe el nombre de campo ya resuelto por la capa de entrada.
 
 La traducción de aliases pertenece a `roony-specification-query-params` (`QueryParamsFilterParser.parse(params, aliases)`).
+
+Con la allowlist de campos filtrables (ver [Campos filtrables (allowlist)](#campos-filtrables-allowlist)), el core **sí** resuelve alias propios del modelo: `@Filterable(externalName)` y `FilterableModel.aliases()` (external → internal), encadenados con los `aliases` de query-params (query-params primero; luego `FilterableFields`). El check de la allowlist se hace siempre sobre el **nombre interno tras alias**; un alias **no abre** un campo no declarado; conflicto alias↔campo interno ⇒ falla cerrado. `page`/`size`/`sort` no son campos y no se reabren por alias.
+
+## Campos filtrables (allowlist)
+
+Permite que un modelo declare **qué campos se pueden filtrar** (y con qué operadores) y que **`roony-specification-core` rechace** cualquier `FilterCondition` sobre un campo no declarado. **Default-deny / seguridad:** si el modelo no declara nada (ni anotación ni clase de config), **no es filtrable**.
+
+Es **opt-in** y **aditivo, sin breaking**: `DefaultFilterParser` por defecto **no** se restringe (las firmas actuales permiten todo), **`IFilterSyntax` no sirve** para restringir, no hay nueva dependencia ni nueva enumeración de error (se reutilizan `FilterException`, `FilterErrorCode`, `FilterCondition`, `FilterOperator`), no se enumera al cliente la allowlist, no se toca Spring/JPA/R2DBC. **El rechazo ocurre en `core`, no en query-params ni Spring.**
+
+### Estrategia híbrida (obligatoria)
+
+1. **`@Filterable` como fuente primaria**: si **no** hay modelo, lo anotado basta.
+2. **`FilterableModel` opcional para ajustar/override**: o la entidad implementa `FilterableModel`, o se pasa **explícitamente**. Si hay modelo, **modelo presente ⇒ manda (override)**: `filterableFields()` define el conjunto filtrable (+ rutas nested explícitas); `@Filterable` se sigue escaneando pero **no amplía** un modelo presente; un modelo **explícito gana** sobre el implementado por la entidad; `FilterableModel.none()` ⇒ **nada filtrable**; `filterableFields()` vacío ⇒ **nada filtrable**.
+3. **Resolver con `FilterableFields.of(Class<?>)`** (+ overload `of(Class<?>, FilterableModel)`).
+
+### `@Filterable` vs `FilterableModel`
+
+| | `@Filterable` | `FilterableModel` |
+| --- | --- | --- |
+| Forma | Anotación sobre campo/getter/record-component | Interfaz por modelo |
+| Paquete | `io.github.roony11_1.specification.core.filter` | `io.github.roony11_1.specification.core.filter` |
+| Fuente | **Primaria**; basta si no hay modelo | **Opcional**; si hay modelo, **manda (override)** |
+| Campos | `@Filterable` en `FIELD`, `METHOD`, `RECORD_COMPONENT` | `Set<String> filterableFields()` (nombres internos + rutas nested explícitas; vacío = nada filtrable) |
+| Operadores por campo | `operators()` (vacío = todos) | `default Set<FilterOperator> allowedOperators(String field)` (`EnumSet.allOf` = no restringir extra; si no es "no restringir", gana sobre la anotación) |
+| Alias | `externalName()` (vacío = nombre del campo) | `default Map<String,String> aliases()` (external → internal; se une con `@Filterable(externalName)`) |
+| Nested | `nested()` (`a.b`; `false` por defecto) | Ruta explícita `a.b` en `filterableFields()` |
+| Factories | — | `FilterableModel.none()`; `FilterableModel.of(String... fields)` (allowlist simple; sin alias; todos los operadores; `null`/vacío = nada) |
+| Spring | No requiere Spring | Interface pura; sin Spring; sin nueva dependencia |
+
+`@Filterable` se escanea por reflexión sin Spring: records + componentes de record; getters `getX()`/`isX()`; campos; **herencia** (superclases; interfaces si aplica; el escaneo de jerarquía no requiere `@Inherited`); **`transient` no filtrable**; `static` no filtrable; miembros sintéticos ignorados; no se requiere `public` (`setAccessible`, como `InMemoryFilter`); `@Filterable` en campo no legible ⇒ **falla cerrado**; `@Filterable` en getter y en campo del mismo nombre se fusionan; conflicto de `operators`/`externalName`/`nested` en ambos ⇒ **falla cerrado**. Nombre mal escrito o desconocido ⇒ no filtrable (`INVALID_FIELD`); no se abre campo inexistente. **No confundir con Hibernate `@Filter`/`@FilterDef`** (inyecta `WHERE` en SQL; no es seguridad; core no depende de Hibernate); **Spring `@Filterable` no existe**.
+
+### `FilterableFields`
+
+Conjunto **inmutable** de campos filtrables de un modelo (copias defensivas; sin Spring):
+
+```java
+FilterableFields fields = FilterableFields.of(Producto.class);              // @Filterable scan; modelo implementado detectado
+FilterableFields fields2 = FilterableFields.of(Producto.class, model);      // explícito; model == null => solo anotaciones; gana sobre el implementado
+```
+
+* `static FilterableFields of(Class<?> entity)`; `static FilterableFields of(Class<?> entity, FilterableModel model)`; `Objects.requireNonNull(entity)`.
+* `boolean isFilterable(String field)` — resuelve alias; nombre interno; **default-deny**; nested `a.b`; reservados no; conflictos no; tipo no resoluble no; protección contra ciclos.
+* `Set<FilterOperator> allowedOperators(String field)` — operadores permitidos; vacío = nada permitido (campo no filtrable); conjunto completo = sin restricción extra; operadores del **campo hoja** en nested; copia inmutable.
+* `Map<String, String> aliases()` — external → internal; unido; sin duplicar; reservados excluidos; copia inmutable.
+* `Set<String> filterableFields()` — nombres internos + rutas nested explícitas; sin `page`/`size`/`sort`; copia inmutable.
+* `void validate(FilterCondition condition)` — `NullPointerException` si `condition == null`; `FilterException` `INVALID_FIELD` si el campo no es filtrable; `INVALID_OPERATOR` si el operador no está permitido; resuelve alias; chequea nombre interno; sin enumerar la allowlist.
+* `String resolveAlias(String externalName)` — helper; `null` ⇒ `null`; nombre desconocido se devuelve igual; **no abre** campo no declarado; no se aplica sobre reservados; alias en raíz + ruta nested (`external.a.b` → `internal.a.b`); conflicto falla cerrado.
+* `Optional<FilterableFields> nested(String field)` — `FilterableFields` del tipo anidado para `a.b`; vacío si no resoluble o reservado (falla cerrado).
+* `Set<String> RESERVED_FIELDS` = `page`, `size`, `sort`; `boolean isModelPresent()`; `String entityType()`.
+
+### `FilterableFilterParser` (`IFilterParser` + `entityType`)
+
+`io.github.roony11_1.specification.core.filter.FilterableFilterParser implements IFilterParser` — `IFilterParser` **no recibe el tipo de entidad** (`parse(String field, String rawValue)`), así que hay que **construir un parser restringido por entidad**:
+
+```java
+FilterableFilterParser parser = FilterableFilterParser.of(Producto.class);              // FilterableFields.of + base DefaultFilterParser.withDefaults()
+FilterableFilterParser parser2 = new FilterableFilterParser(fields);                    // base DefaultFilterParser.withDefaults()
+FilterableFilterParser parser3 = new FilterableFilterParser(fields, baseParser);         // base custom; Objects.requireNonNull
+```
+
+* **Opt-in:** no reemplaza `DefaultFilterParser` por defecto; sin cambiar `IFilterParser`/`IFilterSyntax`; no breaking. Rechazo en core.
+* `Optional<FilterCondition> parse(String field, String rawValue)`, **orden fijo de chequeos**:
+  1. **campo no blank** + **alias→interno** (`INVALID_FIELD`);
+  2. `!isFilterable(interno)` → **`FilterException(INVALID_FIELD, field, "Campo no filtrable")`** (default-deny; nombre interno tras alias; alias no abre; `page`/`size`/`sort`; conflicto; no resoluble);
+  3. raw `null`/`""` → **`Optional.empty()`** sin crear condición (**no salta el check de campo**);
+  4. **delegar en base** `base.parse(interno, rawValue)`; propaga `FilterException` del base (`INVALID_OPERATOR`, `MISSING_VALUE`, `INVALID_ARITY`, `INVALID_VALUE`, `INVALID_COLLECTION`, `UNSUPPORTED_TYPE`…); base `Optional.empty` pasa;
+  5. `condition.getOperator() ∉ allowedOperators(interno)` → **`FilterException(INVALID_OPERATOR, field, …)`** (sobre `FilterCondition.getOperator()` ya normalizado);
+  6. **reescribir `field` = interno**;
+  7. `Optional` resultado (`empty` pasa; `ifPresent(conditions::add)`).
+* `FilterCondition` valida **aridad** (`INVALID_ARITY`, `MISSING_VALUE`); **operador no permitido** ⇒ `INVALID_OPERATOR`; `INVALID_COLLECTION`, `INVALID_VALUE` y la **aplicabilidad al tipo** (`UNSUPPORTED_TYPE`…) siguen aguas abajo (conversión, adaptador).
+* **`FilterErrorCode` reutilizado**; no nueva enumeración de error; no enumerar la allowlist en el mensaje; mensaje estable `"Campo no filtrable"`.
+* En **query-params**, los overloads aditivos `parse(params, entityType[, aliases[, baseParser]])` construyen `FilterableFilterParser` por entidad (`FilterableFields.of(entityType)`); `entityType null` → `NullPointerException`; `baseParser` = base para sintaxis/valores, la **allowlist se aplica encima**; ver `roony-specification-query-params`.
+
+### Operadores por campo
+
+* `@Filterable(operators = …)` / `FilterableModel.allowedOperators(field)`; **vacío = todos los operadores** (no solo los aplicables); EQ-only sin `LIKE`; unarios `IS_NULL`/`IS_NOT_NULL` **a conciencia**; `BETWEEN` dos valores; `IN` lista.
+* Check sobre **`FilterCondition.getOperator()` ya normalizado** (`FilterOperator.fromToken`, case-insensitive; alias `neq`→`NE`, `equals`→`EQ`; `operador` se normaliza); **no** sobre el token crudo; operador **desconocido** falla (`INVALID_OPERATOR`); operador conocido-pero-**no permitido** falla (`INVALID_OPERATOR`); aridad sigue validándose después.
+* Merge: si hay modelo y su `allowedOperators(F)` no es "no restringir", **gana**; si no, `@Filterable.operators` en `F`; default modelo `EnumSet.allOf(FilterOperator.class)`; vacío = todos.
+* `FilterOperator` no conoce el tipo del campo: la allowlist restringe **qué operadores se permiten**; la **aplicabilidad al tipo** se sigue validando aguas abajo (`UNSUPPORTED_TYPE`/`INVALID_VALUE`, conversión, adaptador); el conjunto resultante **nunca amplía** lo permitido por la capa de persistencia.
+
+### Alias
+
+* `@Filterable(externalName = …)` (vacío = nombre del campo) + `FilterableModel.aliases()` (external → internal); **se unen**; query-params aporta su propio `aliases` (se aplica **antes**, key→key') **encadenado** (query-params primero; luego `FilterableFields`); **evitar duplicar**; dos alias al mismo campo interno no duplican; conflicto alias↔campo interno ⇒ **falla cerrado**; reservados excluidos.
+* Chequear **siempre nombre interno tras alias**; un alias **no abre** un campo no declarado; el campo emitido en `FilterCondition` es el **nombre interno**.
+
+### Nested `a.b`
+
+* `@Filterable` en `a` **no** implica `a.b`. Permitir `a.b` si (`nested=true` en `a` **y** `@Filterable` en `b` en el tipo anidado de `a`, o `b` filtrable allí) **o** **camino explícito** (`a.b` en `filterableFields()`, o `@Filterable` en `a` + ruta explícita).
+* **Chequear raíz vs camino completo**; no abrir todo; `@Filterable` en `b` **no** abre `a.b` sin `nested=true` en `a` o camino explícito; raíz `a` filtrable **no** implica `a.b`.
+* Operadores del **campo hoja** (`b`). Tipo anidado no resoluble ⇒ **falla cerrado**. Protección contra **ciclos**.
+* `InMemoryFilter` ya lee `a.b`. JPA: `a.b` implica join aguas abajo; la allowlist es **ortogonal**; reservados `page/size/sort` no.
+
+### `page` / `size` / `sort`
+
+No son campos filtrables; **no se anotan**; **no se listan**; `page`/`size`/`sort` incluido vía alias no reabre; con `entityType` siguen excluidos; query-params ya los excluye (clave original, antes de alias). No son `@Filterable`.
+
+### `IFilterParser` + `entityType`; `IFilterSyntax` **no** sirve para restringir
+
+* `IFilterParser.parse(String field, String rawValue)` es el **único** método; `field` llega ya resuelto por alias; **no recibe el tipo de entidad**; `rawValue == null || rawValue.isEmpty()` → `Optional.empty()`. La restricción va **aquí**, no en `IFilterSyntax`.
+* **`IFilterSyntax` no puede rechazar un campo**: `supports(String rawValue)` **no recibe el campo**; `EqualitySyntax` (último eslabón; `defaultSyntaxes() = [PipeSyntax, InSyntax, BetweenSyntax, EqualitySyntax]`) `supports` **siempre `true`**; `DefaultFilterParser` usa la primera sintaxis que acepta. **No usar `IFilterSyntax` para la allowlist**; no restringir en `IFilterSyntax`.
+* Restringir con `FilterableFilterParser` (o envolver `IFilterParser` manualmente); `FilterableFilterParser` **no reemplaza `DefaultFilterParser` por defecto**.
+
+### `InMemoryFilter`
+
+`io.github.roony11_1.specification.core.memory.InMemoryFilter` es el ejecutor de referencia en memoria: lee campo por **nombre interno** (record-component, getter `getX`/`isX`, campo; herencia; `a.b` anidado); **ya rechaza campo inexistente** con `FilterException` `INVALID_FIELD`; condiciones no filtrables no llegan si se construyen con la allowlist. **La allowlist aplica en construcción** (`FilterableFilterParser` / `FilterableFields.validate`); `FilterableFields.validate` puede reusarse para defensa en profundidad. `InMemoryFilter` **no** re-aplica la allowlist por sí mismo y **no es control de acceso BD**.
+
+### Ejemplo (estrategia híbrida)
+
+```java
+import io.github.roony11_1.specification.core.filter.FilterCondition;
+import io.github.roony11_1.specification.core.filter.FilterConditions;
+import io.github.roony11_1.specification.core.filter.FilterOperator;
+import io.github.roony11_1.specification.core.filter.Filterable;
+import io.github.roony11_1.specification.core.filter.FilterableFields;
+import io.github.roony11_1.specification.core.filter.FilterableFilterParser;
+import io.github.roony11_1.specification.core.filter.FilterableModel;
+import io.github.roony11_1.specification.core.memory.InMemoryFilter;
+
+// Fuente primaria: @Filterable. Sin modelo, lo anotado basta; default-deny.
+public record Producto(
+        @Filterable String nombre,                                            // todos los operadores
+        @Filterable(operators = FilterOperator.EQ) String estado,             // solo EQ
+        @Filterable(externalName = "precioMin") Integer precio,               // alias público -> interno `precio`
+        Integer secreto,                                                      // no anotado => no filtrable
+        @Filterable(nested = true) Direccion direccion                        // a.b si `b` es filtrable en Direccion
+) {}
+
+public record Direccion(@Filterable String ciudad, String calle) {}
+
+// Uso con la estrategia híbrida:
+FilterableFilterParser parser = FilterableFilterParser.of(Producto.class);
+
+FilterConditions conditions = new FilterConditions();
+parser.parse("nombre", "like|Teclado").ifPresent(conditions::add);
+parser.parse("estado", "eq|ACTIVO").ifPresent(conditions::add);
+parser.parse("precioMin", "gte|100").ifPresent(conditions::add);   // alias -> `precio` interno
+parser.parse("direccion.ciudad", "Monterrey").ifPresent(conditions::add);   // nested
+// parser.parse("secreto", "x");                                   // FilterException INVALID_FIELD
+// parser.parse("estado", "like|ACTIVO");                          // FilterException INVALID_OPERATOR
+
+List<Producto> filtrados = new InMemoryFilter().filter(productos, conditions);
+
+// FilterableModel opcional para ajustar/override (modelo presente => manda):
+FilterableModel model = new FilterableModel() {
+    @Override public java.util.Set<String> filterableFields() { return java.util.Set.of("nombre", "precio"); }
+    @Override public java.util.Set<FilterOperator> allowedOperators(String field) {
+        return "precio".equals(field) ? java.util.EnumSet.of(FilterOperator.GTE, FilterOperator.LTE)
+                                      : java.util.EnumSet.allOf(FilterOperator.class);
+    }
+    @Override public java.util.Map<String, String> aliases() { return java.util.Map.of("precioMin", "precio"); }
+};
+
+FilterableFields fields = FilterableFields.of(Producto.class, model);   // explícito; gana sobre @Filterable
+FilterableFilterParser restricted = new FilterableFilterParser(fields);
+fields.validate(new FilterCondition("nombre", FilterOperator.EQ, "x")); // lanza si no filtrable / operador no permitido
+
+// o simplemente:
+FilterableModel simple = FilterableModel.of("nombre", "precio");       // allowlist simple
+FilterableModel nothing = FilterableModel.none();                       // nada filtrable
+```
+
+También puede implementarse `FilterableModel` en la propia entidad; `FilterableFields.of(entity)` lo detecta. `FilterableFields.of(entity, null)` ⇒ **solo anotaciones**.
+
+### Seguridad
+
+* **Allowlist de entrada**, **default-deny**, **fail-closed**; **no es control de acceso BD**; la capa de persistencia **no debe confiar solo** en esto.
+* Construir `Criteria`/`Specification`; **nunca concatenar SQL**; `a.b` en JPA implica join; **no loguear valores sensibles**; `page`/`size`/`sort` fuera.
+* **No enumerar al cliente** la allowlist ni los campos permitidos en el mensaje; `FilterErrorCode` estable; sin nueva enumeración de error; sin acceso a campos no permitidos.
+* Restringir **operadores sensibles** (`LIKE`, rangos…) por campo y aplicar política aguas abajo; el conjunto resultante nunca amplía lo permitido por la capa de persistencia.
+* **Hibernate `@Filter`/`@FilterDef` distinto** (inyecta `WHERE`; no es seguridad; core no depende de Hibernate); **Spring `@Filterable` no existe**; no requerir Spring; no tocar JPA/Spring/R2DBC.
+* **Aditivo, sin breaking**; sin nueva dependencia; sin cambios de comportamiento para firmas actuales.
 
 ## Construcción manual
 
