@@ -19,6 +19,7 @@ import io.github.roony11_1.specification.core.exceptions.FilterException;
 import io.github.roony11_1.specification.core.filter.FilterCondition;
 import io.github.roony11_1.specification.core.filter.FilterConditions;
 import io.github.roony11_1.specification.core.filter.FilterOperator;
+import io.github.roony11_1.specification.core.filter.FilterableFields;
 
 /**
  * Ejecutor de referencia que aplica {@link FilterConditions} sobre una lista en
@@ -64,7 +65,37 @@ public final class InMemoryFilter
         return filter(items, conditions.getConditions());
     }
 
+    /**
+     * Igual que {@link #filter(List, FilterConditions)}, pero aplicando
+     * <b>defensa en profundidad</b>: cada {@link FilterCondition} se valida
+     * contra {@code filterableFields} ({@link FilterableFields#validate},
+     * <b>default-deny</b>) ademas del check actual de campo inexistente
+     * ({@code INVALID_FIELD}); operador no permitido {@code INVALID_OPERATOR}.
+     * {@code filterableFields == null} =&gt; comportamiento actual. Aditivo;
+     * <b>no es control de acceso BD</b>.
+     */
+    public <T> List<T> filter(List<T> items, FilterConditions conditions, FilterableFields filterableFields)
+    {
+        Objects.requireNonNull(conditions, "conditions must not be null");
+
+        return filter(items, conditions.getConditions(), filterableFields);
+    }
+
     public <T> List<T> filter(List<T> items, List<FilterCondition> conditions)
+    {
+        return filter(items, conditions, null);
+    }
+
+    /**
+     * Igual que {@link #filter(List, List)}, pero aplicando <b>defensa en
+     * profundidad</b>: cada {@link FilterCondition} se valida contra
+     * {@code filterableFields} ({@link FilterableFields#validate},
+     * <b>default-deny</b>) ademas del check actual de campo inexistente
+     * ({@code INVALID_FIELD}); operador no permitido {@code INVALID_OPERATOR}.
+     * {@code filterableFields == null} =&gt; comportamiento actual. Aditivo;
+     * <b>no es control de acceso BD</b>.
+     */
+    public <T> List<T> filter(List<T> items, List<FilterCondition> conditions, FilterableFields filterableFields)
     {
         Objects.requireNonNull(items, "items must not be null");
         Objects.requireNonNull(conditions, "conditions must not be null");
@@ -73,6 +104,13 @@ public final class InMemoryFilter
         {
             if (condition == null)
                 throw new FilterException("La condicion no puede ser nula");
+        }
+
+        // defensa en profundidad (aditivo; sin FilterableFields => comportamiento actual)
+        if (filterableFields != null)
+        {
+            for (FilterCondition condition : conditions)
+                filterableFields.validate(condition);
         }
 
         if (conditions.isEmpty())

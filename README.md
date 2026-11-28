@@ -428,7 +428,7 @@ No son campos filtrables; **no se anotan**; **no se listan**; `page`/`size`/`sor
 
 ### `InMemoryFilter`
 
-`io.github.roony11_1.specification.core.memory.InMemoryFilter` es el ejecutor de referencia en memoria: lee campo por **nombre interno** (record-component, getter `getX`/`isX`, campo; herencia; `a.b` anidado); **ya rechaza campo inexistente** con `FilterException` `INVALID_FIELD`; condiciones no filtrables no llegan si se construyen con la allowlist. **La allowlist aplica en construcción** (`FilterableFilterParser` / `FilterableFields.validate`); `FilterableFields.validate` puede reusarse para defensa en profundidad. `InMemoryFilter` **no** re-aplica la allowlist por sí mismo y **no es control de acceso BD**.
+`io.github.roony11_1.specification.core.memory.InMemoryFilter` es el ejecutor de referencia en memoria: lee campo por **nombre interno** (record-component, getter `getX`/`isX`, campo; herencia; `a.b` anidado); **ya rechaza campo inexistente** con `FilterException` `INVALID_FIELD`; condiciones no filtrables no llegan si se construyen con la allowlist. **La allowlist aplica en construcción** (`FilterableFilterParser` / `FilterableFields.validate`); `FilterableFields.validate` puede reusarse para defensa en profundidad. **Opcional (Paso 8):** los overloads aditivos `filter(items, conditions, FilterableFields)` (`FilterConditions` o `List<FilterCondition>`) **re-aplican** `FilterableFields.validate` sobre cada condición (**default-deny**; `INVALID_FIELD`/`INVALID_OPERATOR`) **además** del check de campo inexistente; `filterableFields == null` o las firmas sin él ⇒ **comportamiento actual intacto**; sin `FilterableFields` no re-aplica la allowlist. **No breaking**; **no es control de acceso BD**.
 
 ### Ejemplo (estrategia híbrida)
 
@@ -565,6 +565,7 @@ Comportamiento:
 * Lectura de campos por nombre: componentes de `record`, getters (`getX()` / `isX()`) o campo declarado; rutas anidadas con puntos (`direccion.ciudad`).
 * Campo `null`: solo `IS_NULL` coincide.
 * Campo inexistente, valor no convertible o tipo no comparable → `FilterException`.
+* **Defensa en profundidad (opcional, Paso 8):** `filter(items, conditions, FilterableFields)` re-aplica `FilterableFields.validate` sobre cada condición (`INVALID_FIELD`/`INVALID_OPERATOR`, default-deny) además del check de campo inexistente; sin `FilterableFields` comportamiento actual. Ver [Campos filtrables (allowlist)](#campos-filtrables-allowlist).
 
 ## Arquitectura
 
