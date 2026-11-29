@@ -18,6 +18,7 @@ import io.github.roony11_1.specification.core.exceptions.FilterErrorCode;
 import io.github.roony11_1.specification.core.exceptions.FilterException;
 import io.github.roony11_1.specification.core.filter.FilterCondition;
 import io.github.roony11_1.specification.core.filter.FilterConditions;
+import io.github.roony11_1.specification.core.filter.FilterExpression;
 import io.github.roony11_1.specification.core.filter.FilterOperator;
 import io.github.roony11_1.specification.core.filter.FilterableFields;
 
@@ -87,6 +88,47 @@ public final class InMemoryFilter
     }
 
     /**
+     * Igual que {@link #filter(List, List)}, pero con una
+     * {@link FilterExpression} (<b>AND</b>/<b>OR</b>/<b>NOT</b>, agrupacion).
+     * La combinacion logica <b>no abre</b> campos ni operadores. Una
+     * {@link FilterExpression.And} vacia devuelve todos los elementos no
+     * nulos; una {@link FilterExpression.Or} vacia, ninguno.
+     */
+    public <T> List<T> filter(List<T> items, FilterExpression expression)
+    {
+        return filter(items, expression, null);
+    }
+
+    /**
+     * Igual que {@link #filter(List, FilterExpression)}, con <b>defensa en
+     * profundidad</b>: {@code filterableFields} (si no es {@code null})
+     * re-aplica {@link FilterableFields#validateExpression(FilterExpression)}
+     * (<b>default-deny</b>; {@code INVALID_FIELD}/{@code INVALID_OPERATOR})
+     * sobre <b>cada hoja</b> antes de evaluar; no se valida por
+     * short-circuit. {@code filterableFields == null} => sin re-aplicar
+     * allowlist. <b>No es control de acceso BD.</b>
+     */
+    public <T> List<T> filter(List<T> items, FilterExpression expression, FilterableFields filterableFields)
+    {
+        Objects.requireNonNull(items, "items must not be null");
+        Objects.requireNonNull(expression, "expression must not be null");
+
+        // validacion completa del arbol ANTES de evaluar (no depende de short-circuit)
+        if (filterableFields != null)
+            filterableFields.validateExpression(expression);
+
+        List<T> result = new ArrayList<>();
+
+        for (T item : items)
+        {
+            if (item != null && matches(item, expression))
+                result.add(item);
+        }
+
+        return List.copyOf(result);
+    }
+
+    /**
      * Igual que {@link #filter(List, List)}, pero aplicando <b>defensa en
      * profundidad</b>: cada {@link FilterCondition} se valida contra
      * {@code filterableFields} ({@link FilterableFields#validate},
@@ -136,6 +178,40 @@ public final class InMemoryFilter
         }
 
         return true;
+    }
+
+    /**
+     * Evalua una {@link FilterExpression} con logica binaria (2VL), igual que
+     * las condiciones individuales. {@code And([])=true}, {@code
+     * Or([])=false}. Short-circuit en AND/OR.
+     */
+    private boolean matches(Object item, FilterExpression expression)
+    {
+        return switch (expression)
+        {
+            case FilterExpression.Condition condition -> matches(item, condition.condition());
+            case FilterExpression.And and ->
+            {
+                for (FilterExpression child : and.children())
+                {
+                    if (!matches(item, child))
+                        yield false;
+                }
+
+                yield true;
+            }
+            case FilterExpression.Or or ->
+            {
+                for (FilterExpression child : or.children())
+                {
+                    if (matches(item, child))
+                        yield true;
+                }
+
+                yield false;
+            }
+            case FilterExpression.Not not -> !matches(item, not.child());
+        };
     }
 
     private boolean matches(Object item, FilterCondition condition)

@@ -13,6 +13,10 @@ import java.util.stream.Stream;
  * {@link #addAll(List)} devuelven la misma instancia para permitir encadenar.
  * {@link #getConditions()} siempre devuelve una copia inmutable, de modo que
  * el llamador no puede modificar la coleccion ni observar cambios posteriores.
+ * <p>
+ * <b>Combinacion logica:</b> un {@code FilterConditions} siempre es una
+ * <b>AND</b> de sus condiciones. Para <b>OR</b> / <b>NOT</b> o agrupaciones,
+ * construir un {@link FilterExpression} ({@link #toExpression()}).
  */
 public final class FilterConditions implements Iterable<FilterCondition>
 {
@@ -86,6 +90,18 @@ public final class FilterConditions implements Iterable<FilterCondition>
     public Stream<FilterCondition> stream()
     {
         return getConditions().stream();
+    }
+
+    /**
+     * Equivalente como {@link FilterExpression}: una <b>AND</b>
+     * ({@link FilterExpression.And}) de todas las condiciones. Una lista
+     * vacia equivale a una {@code And} vacia (verdadera). Aditivo; no cambia
+     * {@link #getConditions()}.
+     */
+    public FilterExpression toExpression()
+    {
+        return FilterExpression.and(
+            conditions.stream().map(FilterExpression::condition).toList());
     }
 
     @Override

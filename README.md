@@ -257,6 +257,63 @@ BETWEEN
 
 requiere dos valores.
 
+## Combinación lógica: AND, OR, NOT
+
+Una `FilterCondition` individual es una proposición sobre un campo. Varias condiciones se combinan con lógica booleana. Hay dos formas, **aditivas y sin breaking**:
+
+### `FilterConditions` = AND
+
+`FilterConditions` es una lista plana y **siempre** se combina con **AND** (`InMemoryFilter`: una condición que no coincide descarta el elemento). `FilterConditions.toExpression()` lo expone como `FilterExpression.And`. Un `FilterConditions` vacío ⇒ `And` vacío ⇒ **verdadero**. Ver [Ejecución en memoria](#ejecución-en-memoria).
+
+### `FilterExpression`: AND + OR + NOT
+
+Para **OR**, **NOT** y agrupación arbitraria, `io.github.roony11_1.specification.core.filter.FilterExpression` es un árbol inmutable. Con **AND + OR + NOT** se pueden construir **proposiciones** (lógica proposicional completa).
+
+```java
+import io.github.roony11_1.specification.core.filter.FilterCondition;
+import io.github.roony11_1.specification.core.filter.FilterExpression;
+import io.github.roony11_1.specification.core.filter.FilterOperator;
+
+FilterExpression activo = FilterExpression.condition(
+        new FilterCondition("estado", FilterOperator.EQ, "ACTIVO"));
+FilterExpression barato = FilterExpression.condition(
+        new FilterCondition("precio", FilterOperator.LT, "100"));
+FilterExpression teclado = FilterExpression.condition(
+        new FilterCondition("nombre", FilterOperator.LIKE, "Teclado"));
+
+// (activo OR barato) AND NOT teclado
+FilterExpression expr = FilterExpression.and(
+        FilterExpression.or(activo, barato),
+        FilterExpression.not(teclado));
+
+// ejecutar en memoria:
+List<Producto> filtrados = new InMemoryFilter().filter(productos, expr);
+```
+
+**Operadores lógicos** (no son `FilterOperator`; no se añaden a la enumeración por campo):
+
+| Construcción | Significado |
+| ------------ | ----------- |
+| `FilterExpression.condition(c)` / `of(c)` | hoja `FilterCondition` |
+| `FilterExpression.and(a, b, …)` / `and(lista)` | **AND**; sin hijas ⇒ **verdadero** |
+| `FilterExpression.or(a, b, …)` / `or(lista)` | **OR**; sin hijas ⇒ **falso** |
+| `FilterExpression.not(x)` | **NOT**; niega una subexpresión |
+
+Tipo `sealed` con variantes `Condition`, `And`, `Or`, `Not`; inmutable (copias defensivas, sin `null`). `FilterOperator` (`EQ`, `NE`, `LIKE`, …) sigue siendo el operador **por campo** y no cambia.
+
+**Semántica (2VL / booleana, igual que `InMemoryFilter`):**
+
+* Una condición sobre un campo ausente/`null` es **falsa** (salvo `IS_NULL`); `NOT(condición)` niega ese booleano. **No** se adopta la lógica trivalente SQL `UNKNOWN`. Para incluir nulos escribe la proposición explícitamente, p. ej. `a OR a IS NULL`, o `NOT a` según el caso.
+* `AND`/`OR` aplican short-circuit al evaluar; **no** afecta a la validación (ver allowlist).
+* `AND[] = true`, `OR[] = false`, `NOT(AND[]) = false`, `NOT(OR[]) = true`.
+* `NOT(a AND b) = NOT a OR NOT b`; `NOT(a OR b) = NOT a AND NOT b`; `NOT NOT a = a`.
+
+**Sin XOR.** `XOR` no es primitivo; con AND + OR + NOT se expresa: `a XOR b = (a AND NOT b) OR (NOT a AND b)`. No se añade a `FilterOperator` ni a `FilterExpression`, y los adaptadores no necesitan traducirlo. Si tu backend tiene `XOR` nativo, es una optimización aguas abajo, no parte del core.
+
+**Allowlist (`FilterableFields`):** la combinación lógica **no abre** campos ni operadores. `FilterableFields.validateExpression(FilterExpression)` recorre **todo el árbol** y aplica `validate(FilterCondition)` (mismo **default-deny**, alias, operadores por campo, `INVALID_FIELD`/`INVALID_OPERATOR`, sin enumerar la allowlist) a **cada hoja**, independientemente de short-circuit; `AND`/`OR` vacíos no requieren campos. `InMemoryFilter.filter(items, expr, filterableFields)` re-aplica esa validación antes de evaluar. `FilterableFilterParser` sigue produciendo hojas `FilterCondition`; la combinación se hace **encima**. **No es control de acceso BD.** `validate(FilterCondition)` (nombre original) queda intacto.
+
+**Persistencia:** este core no ejecuta SQL; los adaptadores (p. ej. `roony-specification-jpa`) reciben un `FilterExpression`/`FilterConditions`. Una `And`→`CriteriaBuilder.and`, `Or`→`or`, `Not`→`not`, hoja→predicado por campo. Nada en el core depende de JPA/Spring. (Si usas `roony-specification-jpa`, su soporte de `FilterExpression` es independiente de este módulo.) Solo se añade en `roony-specification-core`; `roony-specification-query-params` expone sintaxis para construirlo (ver su README). **Aditivo, sin breaking; sin nueva dependencia; sin nueva `FilterErrorCode`.**
+
 ## Conversión de tipos
 
 Los valores provenientes de entradas externas suelen representarse inicialmente como `String`.
@@ -370,6 +427,7 @@ FilterableFields fields2 = FilterableFields.of(Producto.class, model);      // e
 * `Map<String, String> aliases()` — external → internal; unido; sin duplicar; reservados excluidos; copia inmutable.
 * `Set<String> filterableFields()` — nombres internos + rutas nested explícitas; sin `page`/`size`/`sort`; copia inmutable.
 * `void validate(FilterCondition condition)` — `NullPointerException` si `condition == null`; `FilterException` `INVALID_FIELD` si el campo no es filtrable; `INVALID_OPERATOR` si el operador no está permitido; resuelve alias; chequea nombre interno; sin enumerar la allowlist.
+* `void validateExpression(FilterExpression expression)` — igual que `validate(FilterCondition)` pero recorre **todo el árbol** (`AND`/`OR`/`NOT`, agrupación, vacíos) y valida **cada hoja**; la combinación lógica **no abre** campos ni operadores; sin enumerar la allowlist. Aditivo; `validate(FilterCondition)` intacto.
 * `String resolveAlias(String externalName)` — helper; `null` ⇒ `null`; nombre desconocido se devuelve igual; **no abre** campo no declarado; no se aplica sobre reservados; alias en raíz + ruta nested (`external.a.b` → `internal.a.b`); conflicto falla cerrado.
 * `Optional<FilterableFields> nested(String field)` — `FilterableFields` del tipo anidado para `a.b`; vacío si no resoluble o reservado (falla cerrado).
 * `Set<String> RESERVED_FIELDS` = `page`, `size`, `sort`; `boolean isModelPresent()`; `String entityType()`.
@@ -524,7 +582,7 @@ FilterConditions fromList = new FilterConditions(filtros);
 
 El constructor de `FilterCondition` valida la aridad según `FilterOperator` (uno o dos valores, o ninguno para los unarios).
 
-Posteriormente estas condiciones pueden ser utilizadas por el adaptador correspondiente.
+Posteriormente estas condiciones pueden ser utilizadas por el adaptador correspondiente. Para combinar con **AND/OR/NOT**, usar `FilterConditions.toExpression()` o construir un `FilterExpression` (ver [Combinación lógica](#combinación-lógica-and-or-not)).
 
 ## Ejecución en memoria
 
@@ -558,7 +616,7 @@ List<Producto> filtrados = new InMemoryFilter().filter(productos, conditions);
 
 Comportamiento:
 
-* Las condiciones se combinan con `AND`; los 12 operadores están soportados.
+* Las condiciones se combinan con `AND`; los 12 operadores están soportados. Para **OR / NOT / agrupación** usa `FilterExpression` (ver [Combinación lógica](#combinación-lógica-and-or-not)): `filter(items, expr)` y `filter(items, expr, filterableFields)`.
 * Devuelve una lista inmutable nueva, conservando el orden original; los elementos `null` se ignoran.
 * Lista de condiciones vacía → devuelve todos los elementos no nulos.
 * Conversión de valores al tipo real del campo mediante `IValueConverter` (`new InMemoryFilter(converter)` permite inyectar uno propio).

@@ -238,6 +238,32 @@ public final class FilterableFields
     }
 
     /**
+     * Valida una {@link FilterExpression} completa: recorre el arbol y aplica
+     * {@link #validate(FilterCondition)} a <b>cada hoja</b> {@link
+     * FilterExpression.Condition}. La combinacion logica (<b>AND</b>/<b>OR</b>/
+     * <b>NOT</b>, agrupacion, vacios) <b>no abre</b> campos ni operadores;
+     * las reglas default-deny / fail-closed son las mismas que para una sola
+     * condicion. Sin enumerar la allowlist.
+     *
+     * @throws NullPointerException si {@code expression} es {@code null}
+     * @throws FilterException {@link FilterErrorCode#INVALID_FIELD} si alguna
+     *         hoja no es filtrable; {@link FilterErrorCode#INVALID_OPERATOR}
+     *         si algun operador no esta permitido.
+     */
+    public void validateExpression(FilterExpression expression)
+    {
+        Objects.requireNonNull(expression, "expression must not be null");
+
+        switch (expression)
+        {
+            case FilterExpression.Condition condition -> validate(condition.condition());
+            case FilterExpression.And and -> and.children().forEach(this::validateExpression);
+            case FilterExpression.Or or -> or.children().forEach(this::validateExpression);
+            case FilterExpression.Not not -> validateExpression(not.child());
+        }
+    }
+
+    /**
      * Resuelve alias external -> internal. Nombre desconocido => se devuelve
      * igual; <b>no abre</b> campo no declarado; no se aplica sobre nombres
      * reservados. {@code null} => {@code null}.
