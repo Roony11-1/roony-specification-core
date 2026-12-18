@@ -301,11 +301,11 @@ List<Producto> filtrados = new InMemoryFilter().filter(productos, expr);
 
 Tipo `sealed` con variantes `Condition`, `And`, `Or`, `Not`; inmutable (copias defensivas, sin `null`). `FilterOperator` (`EQ`, `NE`, `LIKE`, …) sigue siendo el operador **por campo** y no cambia.
 
-**Semántica (2VL / booleana, igual que `InMemoryFilter`):**
+**Semántica (SQL 3VL / trivalente, igual que `InMemoryFilter`, JPA y R2DBC):**
 
-* Una condición sobre un campo ausente/`null` es **falsa** (salvo `IS_NULL`); `NOT(condición)` niega ese booleano. **No** se adopta la lógica trivalente SQL `UNKNOWN`. Para incluir nulos escribe la proposición explícitamente, p. ej. `a OR a IS NULL`, o `NOT a` según el caso.
-* `AND`/`OR` aplican short-circuit al evaluar; **no** afecta a la validación (ver allowlist).
-* `AND[] = true`, `OR[] = false`, `NOT(AND[]) = false`, `NOT(OR[]) = true`.
+* Una condición sobre un campo ausente/`null` es **`UNKNOWN`** (salvo `IS_NULL` / `IS_NOT_NULL`, que son `TRUE`/`FALSE`); `NOT UNKNOWN = UNKNOWN`; `UNKNOWN AND FALSE = FALSE`; `UNKNOWN OR TRUE = TRUE`. Como en un `WHERE` de SQL solo se conserva lo que es **`TRUE`**: la misma expresión selecciona las mismas filas en memoria que en base de datos. Para incluir filas con `null` tras una negación hay que escribirlo explícitamente, p. ej. `a OR a IS NULL`.
+* `AND`/`OR` aplican las tablas de Kleene con atajo cuando el resultado ya está decidido (`FALSE` en AND, `TRUE` en OR); **no** afecta a la validación (ver allowlist).
+* `AND[] = TRUE`, `OR[] = FALSE`, `NOT(AND[]) = FALSE`, `NOT(OR[]) = TRUE`.
 * `NOT(a AND b) = NOT a OR NOT b`; `NOT(a OR b) = NOT a AND NOT b`; `NOT NOT a = a`.
 
 **Sin XOR.** `XOR` no es primitivo; con AND + OR + NOT se expresa: `a XOR b = (a AND NOT b) OR (NOT a AND b)`. No se añade a `FilterOperator` ni a `FilterExpression`, y los adaptadores no necesitan traducirlo. Si tu backend tiene `XOR` nativo, es una optimización aguas abajo, no parte del core.
@@ -357,6 +357,22 @@ Las fechas y horas utilizan formatos compatibles con ISO-8601.
 Cuando un valor no puede convertirse correctamente, se genera un `FilterException` con información sobre el error.
 
 El conversor es extensible: `DefaultValueConverter(List<IValueParser>)` permite registrar parsers propios para tipos adicionales.
+
+### Valores ya tipados
+
+`IValueConverter` tiene además dos métodos por defecto para valores construidos en código Java (no provenientes de texto):
+
+```java
+IValueConverter converter = new DefaultValueConverter();
+
+converter.convertValue(Integer.class, 100);            // 100 (Integer, sin pasar por String)
+converter.convertValue(Long.class, 100);               // 100L (convierte entre tipos numericos)
+converter.convertValue(Integer.class, "100");          // 100 (texto, como convert(...))
+converter.convertList(Long.class, List.of(1L, 2L));    // [1, 2] (Collection tipada)
+converter.convertList(Integer.class, "1,2,3");         // [1, 2, 3] (texto, como antes)
+```
+
+Si el valor ya es una instancia del tipo destino se devuelve tal cual; si no, se convierte desde su representación textual. Esto aplica igual en `InMemoryFilter`, JPA y R2DBC: un `FilterCondition` puede guardar `Integer`, `Enum`, `LocalDate`, una `Collection` para `IN`, etc., y cada adaptador lo convierte al tipo del campo sin romper con `Collection.toString()`. Una implementación propia de `IValueConverter` que solo implemente `convert`/`convertList(String)` hereda este comportamiento.
 
 ## Campos anidados
 
@@ -621,7 +637,7 @@ Comportamiento:
 * Lista de condiciones vacía → devuelve todos los elementos no nulos.
 * Conversión de valores al tipo real del campo mediante `IValueConverter` (`new InMemoryFilter(converter)` permite inyectar uno propio).
 * Lectura de campos por nombre: componentes de `record`, getters (`getX()` / `isX()`) o campo declarado; rutas anidadas con puntos (`direccion.ciudad`).
-* Campo `null`: solo `IS_NULL` coincide.
+* Campo `null`: la condición es `UNKNOWN` (salvo `IS_NULL` / `IS_NOT_NULL`) y la fila se descarta, como en un `WHERE` de SQL (semántica 3VL compartida con JPA/R2DBC).
 * Campo inexistente, valor no convertible o tipo no comparable → `FilterException`.
 * **Defensa en profundidad (opcional, Paso 8):** `filter(items, conditions, FilterableFields)` re-aplica `FilterableFields.validate` sobre cada condición (`INVALID_FIELD`/`INVALID_OPERATOR`, default-deny) además del check de campo inexistente; sin `FilterableFields` comportamiento actual. Ver [Campos filtrables (allowlist)](#campos-filtrables-allowlist).
 

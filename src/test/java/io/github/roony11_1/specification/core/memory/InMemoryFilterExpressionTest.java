@@ -130,18 +130,48 @@ class InMemoryFilterExpressionTest
     }
 
     @Test
-    void condicionSobreCampoNullEsFalsa2VL()
+    void condicionSobreCampoNullEsUnknown3VL()
     {
+        // Semantica SQL 3VL (igual que JPA/R2DBC): null => UNKNOWN y el
+        // resultado final solo conserva TRUE, como un WHERE de SQL.
         List<Producto> items = List.of(new Producto("X", null, "ACTIVO"));
 
         FilterExpression precio = cond("precio", FilterOperator.GT, "0");
 
         assertThat(filter.filter(items, precio)).isEmpty();
-        // NOT(condicion falsa) => true (2VL; no SQL UNKNOWN)
-        assertThat(filter.filter(items, FilterExpression.not(precio))).hasSize(1);
-        // ... pero OR con IS_NULL explicito
+        // NOT UNKNOWN = UNKNOWN => tambien se descarta (como SQL)
+        assertThat(filter.filter(items, FilterExpression.not(precio))).isEmpty();
+        // ... pero OR con IS_NULL explicito si incluye la fila
         assertThat(filter.filter(items, FilterExpression.or(
             precio, cond("precio", FilterOperator.IS_NULL, null)))).hasSize(1);
+        // UNKNOWN AND FALSE = FALSE => NOT(...) es TRUE e incluye la fila
+        assertThat(filter.filter(items, FilterExpression.not(FilterExpression.and(
+            precio, cond("estado", FilterOperator.EQ, "OTRO"))))).hasSize(1);
+        // UNKNOWN AND TRUE = UNKNOWN => NOT(...) tambien descarta
+        assertThat(filter.filter(items, FilterExpression.not(FilterExpression.and(
+            precio, cond("estado", FilterOperator.EQ, "ACTIVO"))))).isEmpty();
+        // TRUE OR UNKNOWN = TRUE => incluye
+        assertThat(filter.filter(items, FilterExpression.or(
+            cond("estado", FilterOperator.EQ, "ACTIVO"), precio))).hasSize(1);
+        // FALSE OR UNKNOWN = UNKNOWN => NOT(...) descarta
+        assertThat(filter.filter(items, FilterExpression.not(FilterExpression.or(
+            cond("estado", FilterOperator.EQ, "OTRO"), precio)))).isEmpty();
+    }
+
+    @Test
+    void valoresYaTipadosNoPasanPorString()
+    {
+        // EQ con Integer tipado (el campo es Integer)
+        assertThat(filter.filter(PRODUCTOS, cond("precio", FilterOperator.EQ, 120)))
+            .extracting(Producto::nombre).containsExactly("Teclado");
+
+        // IN con Collection tipada (antes: "[120, 220]" fallaba al convertir)
+        assertThat(filter.filter(PRODUCTOS, cond("precio", FilterOperator.IN, List.of(120, 220))))
+            .extracting(Producto::nombre).containsExactly("Teclado", "Teclado Pro");
+
+        // BETWEEN con valores tipados
+        assertThat(filter.filter(PRODUCTOS, cond2("precio", FilterOperator.BETWEEN, 100, 300)))
+            .hasSize(3);
     }
 
     @Test

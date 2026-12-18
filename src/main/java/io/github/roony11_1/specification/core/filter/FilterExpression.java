@@ -17,12 +17,18 @@ import java.util.Objects;
  * {@link FilterCondition}. No hay {@code XOR}: se expresa como
  * {@code (a AND NOT b) OR (NOT a AND b)}.
  * <p>
- * <b>Semantica:</b> logica binaria (2VL), igual que
- * {@code InMemoryFilter}. Una condicion sobre un campo ausente/{@code null}
- * es <b>falsa</b> (salvo {@code IS_NULL}); {@code NOT(condicion)} niega ese
- * resultado booleano. No se adopta la logica trivalente SQL/UNKNOWN. Una
+ * <b>Semantica:</b> logica trivalente SQL (3VL), igual que
+ * {@code InMemoryFilter} y que los adaptadores JPA/R2DBC. Una condicion
+ * sobre un campo ausente/{@code null} es <b>UNKNOWN</b> (salvo
+ * {@code IS_NULL} / {@code IS_NOT_NULL}, que son TRUE/FALSE);
+ * {@code NOT UNKNOWN = UNKNOWN}; {@code UNKNOWN AND FALSE = FALSE},
+ * {@code UNKNOWN OR TRUE = TRUE}. Como en un {@code WHERE} de SQL, solo
+ * se conserva lo que es <b>TRUE</b>: asi, la misma expresion selecciona
+ * las mismas filas en memoria que en base de datos. Una
  * {@link And} vacia es <b>verdadera</b>; una {@link Or} vacia es
  * <b>falsa</b>; {@code NOT} sobre una expresion vacia niega ese valor.
+ * Para incluir filas con {@code null} tras una negacion hay que escribirlo
+ * explicitamente (p. ej. {@code cond OR cond IS NULL}).
  * <p>
  * <b>Allowlist:</b> la combinacion logica <b>no abre</b> campos ni operadores;
  * {@code FilterableFields.validateExpression(FilterExpression)} recorre el arbol y

@@ -4,11 +4,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -20,6 +18,7 @@ import java.util.Set;
 
 import io.github.roony11_1.specification.core.exceptions.FilterErrorCode;
 import io.github.roony11_1.specification.core.exceptions.FilterException;
+import io.github.roony11_1.specification.core.internal.FieldAccess;
 
 /**
  * Conjunto inmutable de campos filtrables de un modelo.
@@ -671,7 +670,7 @@ public final class FilterableFields
     {
         Map<String, ScannedMember> out = new LinkedHashMap<>();
 
-        for (Class<?> type : typeHierarchy(entity))
+        for (Class<?> type : FieldAccess.hierarchy(entity))
         {
             // record components
             if (type.isRecord())
@@ -820,126 +819,20 @@ public final class FilterableFields
 
     // ---------------- readability / member resolution ----------------
 
-    private static List<Class<?>> typeHierarchy(Class<?> entity)
-    {
-        List<Class<?>> out = new ArrayList<>();
-        Set<Class<?>> seen = new LinkedHashSet<>();
-        Deque<Class<?>> queue = new ArrayDeque<>();
-
-        queue.add(entity);
-
-        while (!queue.isEmpty())
-        {
-            Class<?> current = queue.pollFirst();
-
-            if (current == null || current == Object.class || !seen.add(current))
-                continue;
-
-            out.add(current);
-
-            Class<?> superclass = current.getSuperclass();
-
-            if (superclass != null)
-                queue.add(superclass);
-
-            for (Class<?> iface : current.getInterfaces())
-                queue.add(iface);
-        }
-
-        return out;
-    }
-
     private static boolean memberReadable(Class<?> type, String name)
     {
         return memberType(type, name) != null;
     }
 
     /**
-     * Tipo del miembro legible por las mismas reglas que
-     * {@code InMemoryFilter}: componente de record -> getter
-     * {@code getX}/{@code isX} -> campo; herencia; no se requiere public.
+     * Tipo del miembro legible, resuelto por {@link FieldAccess}: la misma
+     * resolucion (componente de record -&gt; getter {@code getX}/{@code isX}
+     * -&gt; campo; herencia; no se requiere {@code public}) que usa
+     * {@code InMemoryFilter} para leer valores.
      */
     private static Class<?> memberType(Class<?> type, String name)
     {
-        if (type == null || name == null || name.isBlank())
-            return null;
-
-        // componente de record
-        if (type.isRecord())
-        {
-            RecordComponent[] components = type.getRecordComponents();
-
-            if (components != null)
-            {
-                for (RecordComponent component : components)
-                {
-                    if (component.getName().equals(name))
-                        return component.getType();
-                }
-            }
-        }
-
-        // getter
-        Method getter = findGetter(type, name);
-
-        if (getter != null)
-            return getter.getReturnType();
-
-        // campo
-        Field field = findField(type, name);
-
-        if (field != null && !Modifier.isStatic(field.getModifiers()))
-            return field.getType();
-
-        return null;
-    }
-
-    private static Method findGetter(Class<?> type, String field)
-    {
-        if (field.isEmpty())
-            return null;
-
-        String suffix = Character.toUpperCase(field.charAt(0)) + field.substring(1);
-
-        for (String name : List.of("get" + suffix, "is" + suffix))
-        {
-            for (Class<?> current : typeHierarchy(type))
-            {
-                try
-                {
-                    Method method = current.getDeclaredMethod(name);
-
-                    if (method.getParameterCount() == 0
-                        && method.getReturnType() != void.class
-                        && !Modifier.isStatic(method.getModifiers())
-                        && !method.isSynthetic())
-                        return method;
-                }
-                catch (NoSuchMethodException ignored)
-                {
-                    // siguiente candidato
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static Field findField(Class<?> type, String name)
-    {
-        for (Class<?> current : typeHierarchy(type))
-        {
-            try
-            {
-                return current.getDeclaredField(name);
-            }
-            catch (NoSuchFieldException ignored)
-            {
-                // siguiente en la jerarquia
-            }
-        }
-
-        return null;
+        return FieldAccess.resolve(type, name).map(FieldAccess::type).orElse(null);
     }
 
     // ---------------- nested ----------------

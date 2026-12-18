@@ -1,11 +1,6 @@
 package io.github.roony11_1.specification.core.memory;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,6 +16,7 @@ import io.github.roony11_1.specification.core.filter.FilterConditions;
 import io.github.roony11_1.specification.core.filter.FilterExpression;
 import io.github.roony11_1.specification.core.filter.FilterOperator;
 import io.github.roony11_1.specification.core.filter.FilterableFields;
+import io.github.roony11_1.specification.core.internal.FieldAccess;
 
 /**
  * Ejecutor de referencia que aplica {@link FilterConditions} sobre una lista en
@@ -31,19 +27,32 @@ import io.github.roony11_1.specification.core.filter.FilterableFields;
  * {@code null} se ignoran y el resultado es una lista inmutable que conserva el
  * orden original.
  * <p>
- * Los campos se leen por nombre: componentes de record, getters
- * ({@code getX()} / {@code isX()}) o campos declarados. Se admiten rutas
- * anidadas con puntos ({@code direccion.ciudad}). Los valores se convierten al
- * tipo real del campo mediante un {@link IValueConverter}.
+ * Los campos se leen por nombre mediante {@link FieldAccess} (componentes de
+ * record, getters {@code getX()} / {@code isX()} o campos declarados, con la
+ * misma resolucion que usa {@code FilterableFields}). Se admiten rutas
+ * anidadas con puntos ({@code direccion.ciudad}). Los valores se convierten
+ * al tipo declarado del campo mediante un {@link IValueConverter}
+ * ({@link IValueConverter#convertValue(Class, Object)}), de modo que valores
+ * ya tipados no pasan por una conversion textual.
+ * <p>
+ * <b>Semantica SQL 3VL</b> (logica trivalente, igual que los adaptadores JPA
+ * y R2DBC): una condicion sobre un campo {@code null} (salvo {@code IS_NULL} /
+ * {@code IS_NOT_NULL}) es <b>UNKNOWN</b>, no falsa; {@code NOT UNKNOWN =
+ * UNKNOWN}; {@code UNKNOWN AND FALSE = FALSE}, {@code UNKNOWN OR TRUE =
+ * TRUE}. Como en un {@code WHERE} de SQL, solo se conservan los elementos
+ * cuyo resultado es <b>TRUE</b>. Asi, la misma {@link FilterExpression}
+ * selecciona las mismas filas en memoria que en base de datos. Para incluir
+ * filas con {@code null} tras una negacion hay que escribirlo explicitamente
+ * (p. ej. {@code cond OR cond IS NULL}).
  */
 public final class InMemoryFilter
 {
     private final IValueConverter converter;
 
-    private final ClassValue<Map<String, FieldReader>> readers = new ClassValue<>()
+    private final ClassValue<Map<String, FieldAccess>> readers = new ClassValue<>()
     {
         @Override
-        protected Map<String, FieldReader> computeValue(Class<?> type)
+        protected Map<String, FieldAccess> computeValue(Class<?> type)
         {
             return new ConcurrentHashMap<>();
         }
@@ -88,49 +97,8 @@ public final class InMemoryFilter
     }
 
     /**
-     * Igual que {@link #filter(List, List)}, pero con una
-     * {@link FilterExpression} (<b>AND</b>/<b>OR</b>/<b>NOT</b>, agrupacion).
-     * La combinacion logica <b>no abre</b> campos ni operadores. Una
-     * {@link FilterExpression.And} vacia devuelve todos los elementos no
-     * nulos; una {@link FilterExpression.Or} vacia, ninguno.
-     */
-    public <T> List<T> filter(List<T> items, FilterExpression expression)
-    {
-        return filter(items, expression, null);
-    }
-
-    /**
-     * Igual que {@link #filter(List, FilterExpression)}, con <b>defensa en
-     * profundidad</b>: {@code filterableFields} (si no es {@code null})
-     * re-aplica {@link FilterableFields#validateExpression(FilterExpression)}
-     * (<b>default-deny</b>; {@code INVALID_FIELD}/{@code INVALID_OPERATOR})
-     * sobre <b>cada hoja</b> antes de evaluar; no se valida por
-     * short-circuit. {@code filterableFields == null} => sin re-aplicar
-     * allowlist. <b>No es control de acceso BD.</b>
-     */
-    public <T> List<T> filter(List<T> items, FilterExpression expression, FilterableFields filterableFields)
-    {
-        Objects.requireNonNull(items, "items must not be null");
-        Objects.requireNonNull(expression, "expression must not be null");
-
-        // validacion completa del arbol ANTES de evaluar (no depende de short-circuit)
-        if (filterableFields != null)
-            filterableFields.validateExpression(expression);
-
-        List<T> result = new ArrayList<>();
-
-        for (T item : items)
-        {
-            if (item != null && matches(item, expression))
-                result.add(item);
-        }
-
-        return List.copyOf(result);
-    }
-
-    /**
-     * Igual que {@link #filter(List, List)}, pero aplicando <b>defensa en
-     * profundidad</b>: cada {@link FilterCondition} se valida contra
+     * Igual que {@link #filter(List, List)}, pero aplicando
+     * <b>defensa en profundidad</b>: cada {@link FilterCondition} se valida contra
      * {@code filterableFields} ({@link FilterableFields#validate},
      * <b>default-deny</b>) ademas del check actual de campo inexistente
      * ({@code INVALID_FIELD}); operador no permitido {@code INVALID_OPERATOR}.
@@ -169,94 +137,175 @@ public final class InMemoryFilter
         return List.copyOf(result);
     }
 
-    private boolean matches(Object item, List<FilterCondition> conditions)
+    /**
+     * Igual que {@link #filter(List, List)}, pero con una
+     * {@link FilterExpression} (<b>AND</b>/<b>OR</b>/<b>NOT</b>, agrupacion).
+     * La combinacion logica <b>no abre</b> campos ni operadores. Una
+     * {@link FilterExpression.And} vacia devuelve todos los elementos no
+     * nulos; una {@link FilterExpression.Or} vacia, ninguno.
+     */
+    public <T> List<T> filter(List<T> items, FilterExpression expression)
     {
-        for (FilterCondition condition : conditions)
-        {
-            if (!matches(item, condition))
-                return false;
-        }
-
-        return true;
+        return filter(items, expression, null);
     }
 
     /**
-     * Evalua una {@link FilterExpression} con logica binaria (2VL), igual que
-     * las condiciones individuales. {@code And([])=true}, {@code
-     * Or([])=false}. Short-circuit en AND/OR.
+     * Igual que {@link #filter(List, FilterExpression)}, con <b>defensa en
+     * profundidad</b>: {@code filterableFields} (si no es {@code null})
+     * re-aplica {@link FilterableFields#validateExpression(FilterExpression)}
+     * (<b>default-deny</b>; {@code INVALID_FIELD}/{@code INVALID_OPERATOR})
+     * sobre <b>cada hoja</b> antes de evaluar; no se valida por
+     * short-circuit. {@code filterableFields == null} =&gt; sin re-aplicar
+     * allowlist. <b>No es control de acceso BD.</b>
      */
-    private boolean matches(Object item, FilterExpression expression)
+    public <T> List<T> filter(List<T> items, FilterExpression expression, FilterableFields filterableFields)
+    {
+        Objects.requireNonNull(items, "items must not be null");
+        Objects.requireNonNull(expression, "expression must not be null");
+
+        // validacion completa del arbol ANTES de evaluar (no depende de short-circuit)
+        if (filterableFields != null)
+            filterableFields.validateExpression(expression);
+
+        List<T> result = new ArrayList<>();
+
+        for (T item : items)
+        {
+            if (item != null && evaluate(item, expression) == Tri.TRUE)
+                result.add(item);
+        }
+
+        return List.copyOf(result);
+    }
+
+    private boolean matches(Object item, List<FilterCondition> conditions)
+    {
+        // AND plano con semantica 3VL: solo TRUE conserva el elemento
+        Tri result = Tri.TRUE;
+
+        for (FilterCondition condition : conditions)
+        {
+            Tri current = evaluate(item, condition);
+
+            if (current == Tri.FALSE)
+                return false;
+
+            if (current == Tri.UNKNOWN)
+                result = Tri.UNKNOWN;
+        }
+
+        return result == Tri.TRUE;
+    }
+
+    /**
+     * Evalua una {@link FilterExpression} con logica trivalente SQL (3VL):
+     * {@code And([])=TRUE}, {@code Or([])=FALSE}, {@code Not(UNKNOWN) =
+     * UNKNOWN}. AND/OR aplican las tablas de Kleene (con atajo cuando el
+     * resultado ya esta decidido: {@code FALSE} en AND, {@code TRUE} en OR).
+     */
+    private Tri evaluate(Object item, FilterExpression expression)
     {
         return switch (expression)
         {
-            case FilterExpression.Condition condition -> matches(item, condition.condition());
+            case FilterExpression.Condition condition -> evaluate(item, condition.condition());
             case FilterExpression.And and ->
             {
+                Tri result = Tri.TRUE;
+
                 for (FilterExpression child : and.children())
                 {
-                    if (!matches(item, child))
-                        yield false;
+                    Tri current = evaluate(item, child);
+
+                    if (current == Tri.FALSE)
+                        yield Tri.FALSE;
+
+                    if (current == Tri.UNKNOWN)
+                        result = Tri.UNKNOWN;
                 }
 
-                yield true;
+                yield result;
             }
             case FilterExpression.Or or ->
             {
+                Tri result = Tri.FALSE;
+
                 for (FilterExpression child : or.children())
                 {
-                    if (matches(item, child))
-                        yield true;
+                    Tri current = evaluate(item, child);
+
+                    if (current == Tri.TRUE)
+                        yield Tri.TRUE;
+
+                    if (current == Tri.UNKNOWN)
+                        result = Tri.UNKNOWN;
                 }
 
-                yield false;
+                yield result;
             }
-            case FilterExpression.Not not -> !matches(item, not.child());
+            case FilterExpression.Not not -> evaluate(item, not.child()).not();
         };
     }
 
-    private boolean matches(Object item, FilterCondition condition)
+    private Tri evaluate(Object item, FilterCondition condition)
     {
-        Object actual = readPath(item, condition.getField());
+        Located located = readPath(item, condition.getField());
+        Object actual = located.value();
         FilterOperator operator = condition.getOperator();
-
-        if (operator == FilterOperator.IS_NULL)
-            return actual == null;
-
-        if (operator == FilterOperator.IS_NOT_NULL)
-            return actual != null;
-
-        if (actual == null)
-            return false;
-
-        Class<?> type = actual.getClass();
         String field = condition.getField();
 
-        return switch (operator)
+        if (operator == FilterOperator.IS_NULL)
+            return Tri.of(actual == null);
+
+        if (operator == FilterOperator.IS_NOT_NULL)
+            return Tri.of(actual != null);
+
+        if (actual == null)
+            return Tri.UNKNOWN;
+
+        Class<?> type = located.declaredType() != null
+            ? located.declaredType()
+            : actual.getClass();
+
+        boolean result = switch (operator)
         {
-            case EQ -> Objects.equals(actual, convert(type, condition.getValue(), field));
-            case NE -> !Objects.equals(actual, convert(type, condition.getValue(), field));
+            case EQ -> Objects.equals(actual, convertValue(type, condition.getValue(), field));
+            case NE -> !Objects.equals(actual, convertValue(type, condition.getValue(), field));
             case LIKE -> contains(actual, condition.getValue(), false);
             case ILIKE -> contains(actual, condition.getValue(), true);
-            case GT -> compare(actual, convert(type, condition.getValue(), field), field) > 0;
-            case GTE -> compare(actual, convert(type, condition.getValue(), field), field) >= 0;
-            case LT -> compare(actual, convert(type, condition.getValue(), field), field) < 0;
-            case LTE -> compare(actual, convert(type, condition.getValue(), field), field) <= 0;
+            case GT -> compare(actual, convertValue(type, condition.getValue(), field), field) > 0;
+            case GTE -> compare(actual, convertValue(type, condition.getValue(), field), field) >= 0;
+            case LT -> compare(actual, convertValue(type, condition.getValue(), field), field) < 0;
+            case LTE -> compare(actual, convertValue(type, condition.getValue(), field), field) <= 0;
             case IN -> in(actual, type, condition.getValue(), field);
             case BETWEEN -> between(actual, type, condition.getValue(), condition.getValue2(), field);
             default -> throw new FilterException(
                 FilterErrorCode.INVALID_OPERATOR, field,
                 "Operador no soportado en memoria: " + operator);
         };
+
+        return Tri.of(result);
     }
 
-    private Object convert(Class<?> type, Object raw, String field)
+    private Object convertValue(Class<?> type, Object raw, String field)
     {
         if (raw == null)
             return null;
 
         try
         {
-            return converter.convert(type, String.valueOf(raw));
+            return converter.convertValue(type, raw);
+        }
+        catch (FilterException e)
+        {
+            throw new FilterException(e.getCode(), field, e.getDetail(), e);
+        }
+    }
+
+    private List<Object> convertListValues(Class<?> type, Object raw, String field)
+    {
+        try
+        {
+            return converter.convertList(type, raw);
         }
         catch (FilterException e)
         {
@@ -266,34 +315,13 @@ public final class InMemoryFilter
 
     private boolean in(Object actual, Class<?> type, Object raw, String field)
     {
-        List<Object> values;
-
-        if (raw instanceof Collection<?> collection)
-        {
-            values = new ArrayList<>(collection.size());
-
-            for (Object value : collection)
-                values.add(convert(type, value, field));
-        }
-        else
-        {
-            try
-            {
-                values = converter.convertList(type, raw == null ? null : String.valueOf(raw));
-            }
-            catch (FilterException e)
-            {
-                throw new FilterException(e.getCode(), field, e.getDetail(), e);
-            }
-        }
-
-        return values.contains(actual);
+        return convertListValues(type, raw, field).contains(actual);
     }
 
     private boolean between(Object actual, Class<?> type, Object min, Object max, String field)
     {
-        Object lower = convert(type, min, field);
-        Object upper = convert(type, max, field);
+        Object lower = convertValue(type, min, field);
+        Object upper = convertValue(type, max, field);
 
         return compare(actual, lower, field) >= 0
             && compare(actual, upper, field) <= 0;
@@ -342,148 +370,57 @@ public final class InMemoryFilter
         return value.contains(target);
     }
 
-    private Object readPath(Object item, String field)
+    private Located readPath(Object item, String field)
     {
         Object current = item;
+        Class<?> declaredType = null;
 
         for (String part : field.split("\\."))
         {
             if (current == null)
-                return null;
+                return new Located(null, declaredType);
 
-            current = reader(current.getClass(), part).read(current);
+            FieldAccess access = reader(current.getClass(), part);
+            declaredType = access.type();
+            current = access.read(current);
         }
 
-        return current;
+        return new Located(current, declaredType);
     }
 
-    private FieldReader reader(Class<?> type, String field)
+    private FieldAccess reader(Class<?> type, String field)
     {
-        return readers.get(type).computeIfAbsent(field, name -> resolveReader(type, name));
-    }
-
-    private static FieldReader resolveReader(Class<?> type, String field)
-    {
-        if (type.isRecord())
-        {
-            for (RecordComponent component : type.getRecordComponents())
-            {
-                if (component.getName().equals(field))
-                {
-                    Method accessor = component.getAccessor();
-                    accessor.setAccessible(true);
-
-                    return target -> invoke(accessor, target, field);
-                }
-            }
-        }
-
-        Method getter = findGetter(type, field);
-
-        if (getter != null)
-        {
-            getter.setAccessible(true);
-
-            return target -> invoke(getter, target, field);
-        }
-
-        Field declared = findField(type, field);
-
-        if (declared != null)
-        {
-            declared.setAccessible(true);
-
-            return target -> readField(declared, target, field);
-        }
-
-        throw new FilterException(
-            FilterErrorCode.INVALID_FIELD, field,
-            "No se encontro el campo '" + field + "' en " + type.getName());
-    }
-
-    private static Method findGetter(Class<?> type, String field)
-    {
-        if (field.isEmpty())
-            return null;
-
-        String suffix = Character.toUpperCase(field.charAt(0)) + field.substring(1);
-
-        for (String name : List.of("get" + suffix, "is" + suffix))
-        {
-            try
-            {
-                Method method = type.getMethod(name);
-
-                if (method.getParameterCount() == 0 && method.getReturnType() != void.class)
-                    return method;
-            }
-            catch (NoSuchMethodException ignored)
-            {
-                // Se prueba el siguiente candidato.
-            }
-        }
-
-        return null;
-    }
-
-    private static Field findField(Class<?> type, String field)
-    {
-        Class<?> current = type;
-
-        while (current != null && current != Object.class)
-        {
-            try
-            {
-                return current.getDeclaredField(field);
-            }
-            catch (NoSuchFieldException ignored)
-            {
-                current = current.getSuperclass();
-            }
-        }
-
-        return null;
-    }
-
-    private static Object readField(Field field, Object target, String name)
-    {
-        try
-        {
-            return field.get(target);
-        }
-        catch (IllegalAccessException e)
-        {
-            throw new FilterException(
-                FilterErrorCode.INVALID_FIELD, name,
-                "No se puede acceder al campo '" + name + "'", e);
-        }
-    }
-
-    private static Object invoke(Method method, Object target, String field)
-    {
-        try
-        {
-            return method.invoke(target);
-        }
-        catch (IllegalAccessException e)
-        {
-            throw new FilterException(
+        return readers.get(type).computeIfAbsent(field, name -> FieldAccess.resolve(type, name)
+            .orElseThrow(() -> new FilterException(
                 FilterErrorCode.INVALID_FIELD, field,
-                "No se puede acceder al campo '" + field + "'", e);
-        }
-        catch (InvocationTargetException e)
-        {
-            Throwable cause = e.getCause() != null ? e.getCause() : e;
-
-            throw new FilterException(
-                FilterErrorCode.INVALID_VALUE, field,
-                "Error leyendo el campo '" + field + "': " + cause.getMessage(), cause);
-        }
+                "No se encontro el campo '" + field + "' en " + type.getName())));
     }
 
-    @FunctionalInterface
-    private interface FieldReader
+    /** Valor leido en una ruta y el tipo declarado de su ultimo segmento. */
+    private record Located(Object value, Class<?> declaredType)
     {
-        Object read(Object target);
+    }
+
+    /** Logica trivalente SQL: un campo {@code null} produce {@code UNKNOWN}. */
+    private enum Tri
+    {
+        TRUE,
+        FALSE,
+        UNKNOWN;
+
+        static Tri of(boolean value)
+        {
+            return value ? TRUE : FALSE;
+        }
+
+        Tri not()
+        {
+            return switch (this)
+            {
+                case TRUE -> FALSE;
+                case FALSE -> TRUE;
+                case UNKNOWN -> UNKNOWN;
+            };
+        }
     }
 }

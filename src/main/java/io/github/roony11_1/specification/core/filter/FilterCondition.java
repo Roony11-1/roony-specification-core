@@ -1,5 +1,7 @@
 package io.github.roony11_1.specification.core.filter;
 
+import java.lang.reflect.Array;
+import java.util.Collection;
 import java.util.Objects;
 
 import io.github.roony11_1.specification.core.exceptions.FilterErrorCode;
@@ -80,7 +82,19 @@ public final class FilterCondition
 
     private static boolean isBlank(Object value)
     {
-        return value == null || String.valueOf(value).isBlank();
+        if (value == null)
+            return true;
+
+        if (value instanceof CharSequence text)
+            return text.toString().isBlank();
+
+        if (value instanceof Collection<?> collection)
+            return collection.isEmpty();
+
+        if (value.getClass().isArray())
+            return Array.getLength(value) == 0;
+
+        return false;
     }
 
     public String getField()
