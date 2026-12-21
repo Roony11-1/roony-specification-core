@@ -1,7 +1,6 @@
 package io.github.roony11_1.specification.core.filter;
 
 import java.util.Collection;
-import java.util.Objects;
 
 public final class FilterField implements IFilterField
 {
@@ -9,7 +8,7 @@ public final class FilterField implements IFilterField
 
     public FilterField(String field)
     {
-        this.field = Objects.requireNonNull(field);
+        this.field = FilterCondition.requireField(field);
     }
 
     @Override
@@ -72,11 +71,13 @@ public final class FilterField implements IFilterField
         return new FilterCondition(field, FilterOperator.IS_NOT_NULL, null);
     }
 
+    @Override
     public FilterCondition like(Object value)
     {
         return new FilterCondition(field, FilterOperator.LIKE, value);
     }
 
+    @Override
     public FilterCondition iLike(Object value)
     {
         return new FilterCondition(field, FilterOperator.ILIKE, value);
