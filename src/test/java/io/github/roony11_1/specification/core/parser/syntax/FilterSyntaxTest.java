@@ -96,7 +96,7 @@ class FilterSyntaxTest
         FilterException ex = catchThrowableOfType(
             () -> syntax.parse("campo", "between|1"), FilterException.class);
 
-        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_ARITY);
+        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.MISSING_VALUE);
     }
 
     @Test
@@ -163,7 +163,7 @@ class FilterSyntaxTest
         FilterException ex = catchThrowableOfType(
             () -> syntax.parse("id", "in:1,,3"), FilterException.class);
 
-        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_VALUE);
+        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_COLLECTION);
     }
 
     // ---------------- BetweenSyntax ----------------
@@ -195,7 +195,7 @@ class FilterSyntaxTest
 
         assertThat(catchThrowableOfType(
             () -> syntax.parse("precio", "between:1"), FilterException.class)
-            .getCode()).isEqualTo(FilterErrorCode.INVALID_ARITY);
+            .getCode()).isEqualTo(FilterErrorCode.MISSING_VALUE);
 
         assertThat(catchThrowableOfType(
             () -> syntax.parse("precio", "between:1,2,3"), FilterException.class)

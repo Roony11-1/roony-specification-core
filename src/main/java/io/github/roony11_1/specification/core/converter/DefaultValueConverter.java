@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Objects;
 
 import io.github.roony11_1.specification.core.converter.parser.BooleanValueParser;
+import io.github.roony11_1.specification.core.converter.parser.CharacterValueParser;
 import io.github.roony11_1.specification.core.converter.parser.EnumValueParser;
 import io.github.roony11_1.specification.core.converter.parser.IValueParser;
 import io.github.roony11_1.specification.core.converter.parser.NumberValueParser;
@@ -42,6 +43,7 @@ public final class DefaultValueConverter implements IValueConverter
         return List.of(
             new NumberValueParser(),
             new BooleanValueParser(),
+            new CharacterValueParser(),
             new EnumValueParser(),
             new TemporalValueParser(),
             new UuidValueParser());

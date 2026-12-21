@@ -10,6 +10,10 @@ import io.github.roony11_1.specification.core.filter.FilterOperator;
 
 /**
  * Sintaxis {@code in:valor1,valor2,...}.
+ * <p>
+ * Forma historica: la forma canonica del core es {@code IN|valor1,valor2,...}
+ * (ver {@link PipeSyntax}). Se mantiene por compatibilidad con
+ * {@code roony-specification-query-params}.
  */
 public final class InSyntax implements IFilterSyntax
 {
@@ -32,10 +36,10 @@ public final class InSyntax implements IFilterSyntax
         for (String value : values)
         {
             if (value.isEmpty())
-                throw new FilterException(FilterErrorCode.INVALID_VALUE, field, "Valor vacío en filtro IN: " + rawValue);
+                throw new FilterException(FilterErrorCode.INVALID_COLLECTION, field, "Valor vacío en filtro IN: " + rawValue);
         }
 
-        return new FilterCondition(field, FilterOperator.IN, String.join(",", values));
+        return new FilterCondition(field, FilterOperator.IN, values);
     }
 
     private static List<String> split(String values)

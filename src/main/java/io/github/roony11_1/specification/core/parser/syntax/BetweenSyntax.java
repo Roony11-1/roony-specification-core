@@ -10,6 +10,10 @@ import io.github.roony11_1.specification.core.filter.FilterOperator;
 
 /**
  * Sintaxis {@code between:valor1,valor2}.
+ * <p>
+ * Forma historica: la forma canonica del core es
+ * {@code BETWEEN|valor1|valor2} (ver {@link PipeSyntax}). Se mantiene por
+ * compatibilidad con {@code roony-specification-query-params}.
  */
 public final class BetweenSyntax implements IFilterSyntax
 {
@@ -26,9 +30,14 @@ public final class BetweenSyntax implements IFilterSyntax
     {
         List<String> values = split(rawValue.substring(PREFIX.length()));
 
-        if (values.size() != 2 || values.get(0).isEmpty() || values.get(1).isEmpty())
+        if (values.size() > 2)
             throw new FilterException(
                 FilterErrorCode.INVALID_ARITY, field,
+                "El operador BETWEEN requiere dos valores separados por coma: " + rawValue);
+
+        if (values.size() != 2 || values.get(0).isEmpty() || values.get(1).isEmpty())
+            throw new FilterException(
+                FilterErrorCode.MISSING_VALUE, field,
                 "El operador BETWEEN requiere dos valores separados por coma: " + rawValue);
 
         return new FilterCondition(field, FilterOperator.BETWEEN, values.get(0), values.get(1));

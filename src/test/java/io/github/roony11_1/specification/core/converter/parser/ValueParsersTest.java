@@ -223,4 +223,38 @@ class ValueParsersTest
             () -> parser.parse(UUID.class, "no-es-uuid"), FilterException.class)
             .getCode()).isEqualTo(FilterErrorCode.INVALID_VALUE);
     }
+
+    // ---------------- CharacterValueParser ----------------
+
+    @Test
+    void characterSoloSoportaCharacterYChar()
+    {
+        CharacterValueParser parser = new CharacterValueParser();
+
+        assertThat(parser.supports(Character.class)).isTrue();
+        assertThat(parser.supports(char.class)).isTrue();
+        assertThat(parser.supports(String.class)).isFalse();
+    }
+
+    @Test
+    void characterConvierteUnSoloCaracter()
+    {
+        CharacterValueParser parser = new CharacterValueParser();
+
+        assertThat(parser.parse(Character.class, "a")).isEqualTo('a');
+        assertThat(parser.parse(char.class, " Z ")).isEqualTo('Z');
+    }
+
+    @Test
+    void characterInvalidoLanzaFilterException()
+    {
+        CharacterValueParser parser = new CharacterValueParser();
+
+        assertThat(catchThrowableOfType(
+            () -> parser.parse(Character.class, "ab"), FilterException.class)
+            .getCode()).isEqualTo(FilterErrorCode.INVALID_VALUE);
+        assertThat(catchThrowableOfType(
+            () -> parser.parse(Character.class, "  "), FilterException.class)
+            .getCode()).isEqualTo(FilterErrorCode.INVALID_VALUE);
+    }
 }

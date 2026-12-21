@@ -195,7 +195,7 @@ class DefaultFilterParserTest
         FilterException ex = catchThrowableOfType(
             () -> parser.parse("id", "in:1,,2"), FilterException.class);
 
-        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_VALUE);
+        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_COLLECTION);
     }
 
     @Test
@@ -234,7 +234,7 @@ class DefaultFilterParserTest
         FilterException ex = catchThrowableOfType(
             () -> parser.parse("precio", "between|0|"), FilterException.class);
 
-        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_ARITY);
+        assertThat(ex.getCode()).isEqualTo(FilterErrorCode.MISSING_VALUE);
     }
 
     @Test

@@ -287,9 +287,9 @@ class FilterableFilterParserTest
         assertThat(parser.parse("name", "between:a,z"))
             .contains(new FilterCondition("name", FilterOperator.BETWEEN, "a", "z"));
 
-        // aridad sigue validada por FilterCondition
+        // falta el segundo valor => MISSING_VALUE
         assertThat(catchThrowableOfType(() -> parser.parse("name", "between|a"), FilterException.class)
-            .getCode()).isEqualTo(FilterErrorCode.INVALID_ARITY);
+            .getCode()).isEqualTo(FilterErrorCode.MISSING_VALUE);
     }
 
     @Test
@@ -507,17 +507,17 @@ class FilterableFilterParserTest
         assertThat(catchThrowableOfType(() -> parser.parse("name", "gt|1|2"), FilterException.class)
             .getCode()).isEqualTo(FilterErrorCode.INVALID_ARITY);
         assertThat(catchThrowableOfType(() -> parser.parse("name", "between|1"), FilterException.class)
-            .getCode()).isEqualTo(FilterErrorCode.INVALID_ARITY);
+            .getCode()).isEqualTo(FilterErrorCode.MISSING_VALUE);
     }
 
     @Test
-    void propagaInvalidValueDelBase()
+    void propagaInvalidCollectionDelBase()
     {
         FilterableFilterParser parser = FilterableFilterParser.of(User.class);
 
-        // IN con elemento vacio => INVALID_VALUE (antes del check de operador permitido)
+        // IN con elemento vacio => INVALID_COLLECTION (antes del check de operador permitido)
         assertThat(catchThrowableOfType(() -> parser.parse("name", "in:1,,2"), FilterException.class)
-            .getCode()).isEqualTo(FilterErrorCode.INVALID_VALUE);
+            .getCode()).isEqualTo(FilterErrorCode.INVALID_COLLECTION);
     }
 
     // ---------------- campo emitido interno ----------------

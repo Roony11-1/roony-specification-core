@@ -55,9 +55,14 @@ public final class PipeSyntax implements IFilterSyntax
     private static FilterCondition parseBinary(
         String field, FilterOperator operator, List<String> parts, String rawValue)
     {
-        if (parts.size() != 3 || isBlank(parts.get(1)) || isBlank(parts.get(2)))
+        if (parts.size() > 3)
             throw new FilterException(
                 FilterErrorCode.INVALID_ARITY, field,
+                "El operador " + operator + " requiere dos valores: " + rawValue);
+
+        if (parts.size() < 3 || isBlank(parts.get(1)) || isBlank(parts.get(2)))
+            throw new FilterException(
+                FilterErrorCode.MISSING_VALUE, field,
                 "El operador " + operator + " requiere dos valores: " + rawValue);
 
         return new FilterCondition(field, operator, parts.get(1), parts.get(2));
