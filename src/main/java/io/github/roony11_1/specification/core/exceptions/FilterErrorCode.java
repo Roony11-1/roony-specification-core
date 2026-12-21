@@ -34,5 +34,8 @@ public enum FilterErrorCode
      * (p. ej. un {@code OR} vacio en un adaptador sin literal falso).
      * Distinto de {@link #UNSUPPORTED_TYPE}, que habla de tipos de valor.
      */
-    UNSUPPORTED_EXPRESSION
+    UNSUPPORTED_EXPRESSION,
+
+    /** La cadena de filtro no respeta la gramatica esperada. */
+    INVALID_SYNTAX
 }
