@@ -27,5 +27,12 @@ public enum FilterErrorCode
     INVALID_COLLECTION,
 
     /** No hay un parser registrado para el tipo destino. */
-    UNSUPPORTED_TYPE
+    UNSUPPORTED_TYPE,
+
+    /**
+     * La forma de la expresion no tiene representacion en el destino
+     * (p. ej. un {@code OR} vacio en un adaptador sin literal falso).
+     * Distinto de {@link #UNSUPPORTED_TYPE}, que habla de tipos de valor.
+     */
+    UNSUPPORTED_EXPRESSION
 }

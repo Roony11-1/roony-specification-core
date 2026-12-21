@@ -68,22 +68,11 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 <dependency>
     <groupId>io.github.roony11-1</groupId>
     <artifactId>roony-specification-core</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.1</version>
 </dependency>
 ```
 
 Requiere Java 21. El core no tiene dependencias de runtime.
-
-> 2.0.0 todavía no está publicada en Maven Central (límite mensual de publicación).
-> Mientras tanto puede instalarse localmente desde el repositorio:
->
-> ```powershell
-> git clone https://github.com/Roony11-1/roony-specification-core.git
-> cd roony-specification-core
-> mvn clean install -Dgpg.skip=true
-> ```
->
-> A partir de ahí la dependencia anterior se resuelve desde el repositorio local de Maven.
 
 ## Uso rápido
 
@@ -257,6 +246,25 @@ BETWEEN
 
 requiere dos valores.
 
+## Contrato entre adaptadores
+
+La misma `FilterExpression` debe significar lo mismo en memoria, JPA y R2DBC, salvo las limitaciones explícitas de cada destino:
+
+| Aspecto | En memoria | JPA | R2DBC |
+| :--- | :--- | :--- | :--- |
+| Operadores `EQ`…`LTE`, `IN`, `BETWEEN`, `IS_NULL`, `IS_NOT_NULL` | Sí | Sí | Sí |
+| `AND` / `OR` / `NOT` con hojas | Sí (3VL) | Sí (3VL vía `cb.and/or/not`) | Sí (con reescritura de la negación) |
+| `AND` vacío | `true` | `cb.conjunction()` | `Criteria.empty()` |
+| `OR` vacío | `false` | `cb.disjunction()` | **No representable**: `Criteria` no tiene literal falso independiente de una columna; debe rechazarse con `UNSUPPORTED_EXPRESSION` |
+| Campo anidado `a.b` | Sí (lectura por reflexión) | Sí (`PathResolver` por puntos, implica join) | **No**: se rechaza con `INVALID_FIELD`; usar un campo plano o un alias |
+| `LIKE` / `ILIKE` | Contiene (literal) | Contiene (`%...%` + `lower` en `ILIKE`) | Contiene (`%...%` + `ignoreCase(true)` en `ILIKE`) |
+| Allowlist (`FilterableFields`) | `validate`/`validateExpression` | `withFilterable(...)` en el builder Spring | Debe validarse con el mismo `withFilterable(...)` del builder abstracto |
+
+Notas:
+
+- `LIKE`/`ILIKE` significan **“contiene”**, no un patrón SQL `LIKE` aportado por el usuario. Los comodines (`%`, `_`) del valor no se escapan en los adaptadores SQL actuales.
+- La sintaxis textual canónica del core es con pipe (`precio=gte|100`, `id=IN|1,2`, `precio=BETWEEN|1|9`). Las formas `in:`/`between:` se conservan por compatibilidad con `roony-specification-query-params`.
+
 ## Combinación lógica: AND, OR, NOT
 
 Una `FilterCondition` individual es una proposición sobre un campo. Varias condiciones se combinan con lógica booleana. Hay dos formas, **aditivas y sin breaking**:
@@ -343,6 +351,7 @@ Entre los tipos soportados se encuentran:
 * `BigDecimal`
 * `BigInteger`
 * `Boolean` / `boolean`
+* `Character` / `char`
 * `Enum`
 * `LocalDate`
 * `LocalDateTime`
@@ -687,6 +696,7 @@ Cada módulo mantiene una responsabilidad específica:
 * `roony-specification-core` — modelo y semántica de los filtros.
 * `roony-specification-query-params` — interpretación de parámetros de consulta.
 * `roony-specification-jpa` — adaptación a Jakarta Criteria API.
+* `roony-specification-r2dbc` — adaptación a Spring Data R2DBC (`Criteria`).
 * `roony-specification-spring` — integración con Spring Data JPA.
 
 ## Errores
@@ -725,7 +735,7 @@ El proyecto utiliza versionado semántico mediante versiones publicadas en Maven
 La versión actual es:
 
 ```text
-2.0.0
+2.1.1
 ```
 
 ## Migración desde 1.x
