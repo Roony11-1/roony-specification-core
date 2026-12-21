@@ -100,7 +100,8 @@ class AbstractFilterBuilderTest
         DummyBuilder builder = new DummyBuilder()
             .withConditions((java.util.List<FilterCondition>) null)
             .withConditions((FilterConditions) null)
-            .withExpression(null);
+            .withExpression(null)
+            .withFilterable(null);
 
         assertThat(builder.build()).isEqualTo(FilterExpression.and());
     }

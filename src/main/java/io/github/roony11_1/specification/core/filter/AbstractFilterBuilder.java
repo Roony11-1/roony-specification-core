@@ -88,10 +88,12 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
      * (ver {@link #validateEffectiveExpression()}). Es la misma
      * configuracion para JPA, R2DBC y cualquier adaptador futuro.
      * Tipico: {@code withFilterable(FilterableFields.of(Producto.class))}.
+     * {@code null} limpia la allowlist (sin validacion), en linea con el
+     * resto de entradas opcionales tolerantes del builder.
      */
     public SELF withFilterable(FilterableFields fields)
     {
-        this.filterableFields = Objects.requireNonNull(fields, "fields must not be null");
+        this.filterableFields = fields;
         return self();
     }
 
