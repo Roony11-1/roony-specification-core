@@ -35,12 +35,15 @@ public final class FilterCondition
         this.value2 = value2;
     }
 
+    public static FilterField where(String field)
+    {
+        return new FilterField(field);
+    }
+
     private static String requireField(String field)
     {
         if (field == null || field.isBlank())
-            throw new FilterException(
-                FilterErrorCode.INVALID_FIELD, field,
-                "El campo del filtro no puede ser nulo o vacio");
+            throw new FilterException(FilterErrorCode.INVALID_FIELD, field, "El campo del filtro no puede ser nulo o vacio");
 
         return field;
     }
@@ -48,9 +51,7 @@ public final class FilterCondition
     private static FilterOperator requireOperator(FilterOperator operator)
     {
         if (operator == null)
-            throw new FilterException(
-                FilterErrorCode.INVALID_OPERATOR, null,
-                "El operador del filtro no puede ser nulo");
+            throw new FilterException(FilterErrorCode.INVALID_OPERATOR, null, "El operador del filtro no puede ser nulo");
 
         return operator;
     }
@@ -60,24 +61,16 @@ public final class FilterCondition
         int expected = operator.valueCount();
 
         if (expected == 0 && (value != null || value2 != null))
-            throw new FilterException(
-                FilterErrorCode.INVALID_ARITY, field,
-                "El operador " + operator + " no admite valores");
+            throw new FilterException(FilterErrorCode.INVALID_ARITY, field, "El operador " + operator + " no admite valores");
 
         if (expected >= 1 && isBlank(value))
-            throw new FilterException(
-                FilterErrorCode.MISSING_VALUE, field,
-                "El operador " + operator + " requiere un valor");
+            throw new FilterException(FilterErrorCode.MISSING_VALUE, field, "El operador " + operator + " requiere un valor");
 
         if (expected == 1 && value2 != null)
-            throw new FilterException(
-                FilterErrorCode.INVALID_ARITY, field,
-                "El operador " + operator + " solo admite un valor");
+            throw new FilterException(FilterErrorCode.INVALID_ARITY, field, "El operador " + operator + " solo admite un valor");
 
         if (expected == 2 && isBlank(value2))
-            throw new FilterException(
-                FilterErrorCode.MISSING_VALUE, field,
-                "El operador " + operator + " requiere dos valores");
+            throw new FilterException(FilterErrorCode.MISSING_VALUE, field, "El operador " + operator + " requiere dos valores");
     }
 
     private static boolean isBlank(Object value)

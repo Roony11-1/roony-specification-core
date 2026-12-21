@@ -27,16 +27,12 @@ public final class InSyntax implements IFilterSyntax
         List<String> values = split(rawValue.substring(PREFIX.length()));
 
         if (values.isEmpty())
-            throw new FilterException(
-                FilterErrorCode.MISSING_VALUE, field,
-                "El operador IN requiere al menos un valor: " + rawValue);
+            throw new FilterException(FilterErrorCode.MISSING_VALUE, field, "El operador IN requiere al menos un valor: " + rawValue);
 
         for (String value : values)
         {
             if (value.isEmpty())
-                throw new FilterException(
-                    FilterErrorCode.INVALID_VALUE, field,
-                    "Valor vacío en filtro IN: " + rawValue);
+                throw new FilterException(FilterErrorCode.INVALID_VALUE, field, "Valor vacío en filtro IN: " + rawValue);
         }
 
         return new FilterCondition(field, FilterOperator.IN, String.join(",", values));
