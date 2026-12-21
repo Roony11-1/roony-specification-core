@@ -11,6 +11,7 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
 {
     private final FilterConditions conditions;
     private FilterExpression expression;
+    private FilterableFields filterableFields;
 
     protected AbstractFilterBuilder()
     {
@@ -81,6 +82,43 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
         return self();
     }
 
+    /**
+     * Allowlist opcional ({@code default-deny}): si esta presente, cada
+     * adaptador debe validar la expresion efectiva antes de construir
+     * (ver {@link #validateEffectiveExpression()}). Es la misma
+     * configuracion para JPA, R2DBC y cualquier adaptador futuro.
+     * Tipico: {@code withFilterable(FilterableFields.of(Producto.class))}.
+     */
+    public SELF withFilterable(FilterableFields fields)
+    {
+        this.filterableFields = Objects.requireNonNull(fields, "fields must not be null");
+        return self();
+    }
+
+    protected final FilterableFields filterableFields()
+    {
+        return filterableFields;
+    }
+
+    /**
+     * Expresion que realmente va a construir el adaptador: las condiciones
+     * planas en {@code AND} con la expresion seteada (si hay ambas).
+     */
+    public final FilterExpression effectiveExpression()
+    {
+        return resolveEffectiveExpression();
+    }
+
+    /**
+     * Valida la expresion efectiva contra la allowlist, si hay una
+     * configurada. Los adaptadores deben llamarlo al inicio de su build.
+     */
+    protected final void validateEffectiveExpression()
+    {
+        if (filterableFields != null)
+            filterableFields.validateExpression(resolveEffectiveExpression());
+    }
+
     public <T> SELF withWhen(
         T value,
         Predicate<T> predicate,
@@ -98,10 +136,10 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
 
     public SELF withWhen(boolean enabled, Supplier<FilterCondition> conditionSupplier)
     {
+        Objects.requireNonNull(conditionSupplier, "conditionSupplier must not be null");
+
         if (!enabled)
             return self();
-
-        Objects.requireNonNull(conditionSupplier, "conditionSupplier must not be null");
         conditions.add(conditionSupplier.get());
         return self();
     }
