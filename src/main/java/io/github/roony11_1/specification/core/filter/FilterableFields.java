@@ -76,6 +76,23 @@ public final class FilterableFields
 
     private static final Set<FilterOperator> NO_OPERATORS = Set.of();
 
+    /**
+     * Cache por tipo para {@link #of(Class)}: el escaneo por reflexion se
+     * hace una sola vez por clase (la instancia es inmutable y segura para
+     * compartir). {@code ClassValue} evita retener clases entre
+     * classloaders. El overload con modelo explicito no se cachea, porque
+     * la instancia del modelo puede variar entre llamadas.
+     */
+    private static final ClassValue<FilterableFields> CACHE = new ClassValue<>()
+    {
+        @Override
+        protected FilterableFields computeValue(Class<?> type)
+        {
+            FilterableModel implemented = modelFromEntity(type);
+            return build(type, implemented, implemented != null);
+        }
+    };
+
     private final Class<?> entity;
     private final FilterableModel model; // null si no hay modelo
     private final boolean modelPresent;
@@ -114,10 +131,8 @@ public final class FilterableFields
     {
         Objects.requireNonNull(entity, "entity must not be null");
 
-        // entidad implementa FilterableModel => modelo presente
-        FilterableModel implemented = modelFromEntity(entity);
-
-        return build(entity, implemented, implemented != null);
+        // cacheado por tipo: escaneo + modelo implementado, una sola vez
+        return CACHE.get(entity);
     }
 
     /**

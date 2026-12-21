@@ -884,6 +884,16 @@ class FilterableFieldsTest
     }
 
     @Test
+    void ofPorClaseDevuelveLaMismaInstanciaCacheada()
+    {
+        assertThat(FilterableFields.of(SimpleBean.class))
+            .isSameAs(FilterableFields.of(SimpleBean.class));
+        // el overload con modelo explicito no comparte la instancia cacheada
+        assertThat(FilterableFields.of(SimpleBean.class, FilterableModel.of("name")))
+            .isNotSameAs(FilterableFields.of(SimpleBean.class));
+    }
+
+    @Test
     void copiasDefensivas()
     {
         Set<FilterOperator> ops = FilterableFields.of(SimpleBean.class).allowedOperators("name");
