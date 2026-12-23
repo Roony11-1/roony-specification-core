@@ -1,7 +1,9 @@
 package io.github.roony11_1.specification.core.filter;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -97,6 +99,31 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
         return self();
     }
 
+    /**
+     * Allowlist a partir de las anotaciones {@link Filterable} del modelo:
+     * equivalente a {@code withFilterable(FilterableFields.of(entityType))}.
+     * Es la firma unica en core (JPA, Spring, R2DBC y futuros adaptadores).
+     *
+     * @throws NullPointerException si {@code entityType} es {@code null}
+     */
+    public SELF withFilterable(Class<?> entityType)
+    {
+        Objects.requireNonNull(entityType, "entityType must not be null");
+        return withFilterable(FilterableFields.of(entityType));
+    }
+
+    /**
+     * Allowlist a partir de un {@link FilterableModel} explicito (gana sobre
+     * las anotaciones del modelo), mas las anotaciones del tipo anidado.
+     *
+     * @throws NullPointerException si {@code entityType} es {@code null}
+     */
+    public SELF withFilterable(Class<?> entityType, FilterableModel model)
+    {
+        Objects.requireNonNull(entityType, "entityType must not be null");
+        return withFilterable(FilterableFields.of(entityType, model));
+    }
+
     protected final FilterableFields filterableFields()
     {
         return filterableFields;
@@ -121,6 +148,90 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
             filterableFields.validateExpression(resolveEffectiveExpression());
     }
 
+    /**
+     * Capa de alto nivel: agrega directamente al builder una condicion
+     * {@code campo = valor}, sin construir el {@link FilterCondition} a mano.
+     * Las validaciones (campo, valor, aridad) son las mismas que en
+     * {@link FilterCondition}; con allowlist se valida al construir.
+     */
+    public SELF equalTo(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).equalTo(value));
+    }
+
+    /** Agrega {@code campo <> valor}. */
+    public SELF notEqualTo(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).notEqualTo(value));
+    }
+
+    /** Agrega {@code campo > valor}. */
+    public SELF greaterThan(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).greaterThan(value));
+    }
+
+    /** Agrega {@code campo >= valor}. */
+    public SELF greaterThanOrEqualTo(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).greaterThanOrEqualTo(value));
+    }
+
+    /** Agrega {@code campo < valor}. */
+    public SELF lessThan(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).lessThan(value));
+    }
+
+    /** Agrega {@code campo <= valor}. */
+    public SELF lessThanOrEqualTo(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).lessThanOrEqualTo(value));
+    }
+
+    /** Agrega {@code campo BETWEEN min AND max}. */
+    public SELF between(String field, Object min, Object max)
+    {
+        return withCondition(FilterCondition.where(field).between(min, max));
+    }
+
+    /** Agrega {@code campo IN (valores)}. */
+    public SELF in(String field, Collection<?> values)
+    {
+        return withCondition(FilterCondition.where(field).in(values));
+    }
+
+    /** Agrega {@code campo IN (valores)} a partir de varargs. */
+    public SELF in(String field, Object... values)
+    {
+        return withCondition(new FilterCondition(field, FilterOperator.IN,
+            values == null ? null : java.util.Arrays.asList(values)));
+    }
+
+    /** Agrega {@code campo IS NULL}. */
+    public SELF isNull(String field)
+    {
+        return withCondition(FilterCondition.where(field).isNull());
+    }
+
+    /** Agrega {@code campo IS NOT NULL}. */
+    public SELF isNotNull(String field)
+    {
+        return withCondition(FilterCondition.where(field).isNotNull());
+    }
+
+    /** Agrega {@code campo LIKE '%valor%'} (sensible a mayusculas). */
+    public SELF like(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).like(value));
+    }
+
+    /** Agrega {@code campo ILIKE '%valor%'} (sin distinguir mayusculas). */
+    public SELF iLike(String field, Object value)
+    {
+        return withCondition(FilterCondition.where(field).iLike(value));
+    }
+
     public <T> SELF withWhen(
         T value,
         Predicate<T> predicate,
@@ -136,6 +247,25 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
         return self();
     }
 
+    /**
+     * Variante de alto nivel: si {@code value} cumple el predicado aplica la
+     * accion sobre el propio builder (por ejemplo
+     * {@code (b, v) -> b.iLike("nombre", v)}), sin construir condiciones a mano.
+     */
+    public <T> SELF withWhen(
+        T value,
+        Predicate<T> predicate,
+        BiConsumer<SELF, ? super T> action)
+    {
+        Objects.requireNonNull(predicate, "predicate must not be null");
+        Objects.requireNonNull(action, "action must not be null");
+
+        if (value != null && predicate.test(value))
+            action.accept(self(), value);
+
+        return self();
+    }
+
     public SELF withWhen(boolean enabled, Supplier<FilterCondition> conditionSupplier)
     {
         Objects.requireNonNull(conditionSupplier, "conditionSupplier must not be null");
@@ -143,6 +273,21 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
         if (!enabled)
             return self();
         conditions.add(conditionSupplier.get());
+        return self();
+    }
+
+    /**
+     * Variante de alto nivel sin valor: si {@code enabled} es true ejecuta la
+     * accion sobre el propio builder (por ejemplo
+     * {@code b -> b.between("precio", min, max)}).
+     */
+    public SELF withWhen(boolean enabled, Consumer<SELF> action)
+    {
+        Objects.requireNonNull(action, "action must not be null");
+
+        if (enabled)
+            action.accept(self());
+
         return self();
     }
 

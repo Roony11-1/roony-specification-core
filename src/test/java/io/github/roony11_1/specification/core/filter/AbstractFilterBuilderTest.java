@@ -90,8 +90,90 @@ class AbstractFilterBuilderTest
     {
         DummyBuilder builder = new DummyBuilder();
 
-        assertThatThrownBy(() -> builder.withWhen(false, null))
+        assertThatThrownBy(() -> builder.withWhen(false, (java.util.function.Supplier<FilterCondition>) null))
             .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void withFilterableAceptaClaseDeEntidad()
+    {
+        DummyBuilder builder = new DummyBuilder()
+            .withFilterable(Producto.class)
+            .equalTo("estado", "ACTIVO")
+            .iLike("nombre", "tec");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("estado").equalTo("ACTIVO")),
+            FilterExpression.condition(FilterCondition.where("nombre").iLike("tec"))));
+    }
+
+    @Test
+    void withFilterableAceptaModeloExplicito()
+    {
+        FilterableModel model = FilterableModel.of("nombre");
+
+        DummyBuilder builder = new DummyBuilder()
+            .withFilterable(Producto.class, model)
+            .equalTo("estado", "ACTIVO");
+
+        assertThatThrownBy(builder::build)
+            .isInstanceOfSatisfying(FilterException.class, ex ->
+                assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_FIELD));
+    }
+
+    @Test
+    void capaDeAltoNivelAgregaTodasLasCondicionesAlBuilder()
+    {
+        DummyBuilder builder = new DummyBuilder()
+            .equalTo("a", "1")
+            .notEqualTo("b", "2")
+            .greaterThan("c", "3")
+            .greaterThanOrEqualTo("d", "4")
+            .lessThan("e", "5")
+            .lessThanOrEqualTo("f", "6")
+            .between("g", "7", "8")
+            .in("h", java.util.List.of("9", "10"))
+            .in("i", "11", "12")
+            .isNull("j")
+            .isNotNull("k")
+            .like("l", "x")
+            .iLike("m", "y");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(new FilterCondition("a", FilterOperator.EQ, "1")),
+            FilterExpression.condition(new FilterCondition("b", FilterOperator.NE, "2")),
+            FilterExpression.condition(new FilterCondition("c", FilterOperator.GT, "3")),
+            FilterExpression.condition(new FilterCondition("d", FilterOperator.GTE, "4")),
+            FilterExpression.condition(new FilterCondition("e", FilterOperator.LT, "5")),
+            FilterExpression.condition(new FilterCondition("f", FilterOperator.LTE, "6")),
+            FilterExpression.condition(new FilterCondition("g", FilterOperator.BETWEEN, "7", "8")),
+            FilterExpression.condition(new FilterCondition("h", FilterOperator.IN, java.util.List.of("9", "10"))),
+            FilterExpression.condition(new FilterCondition("i", FilterOperator.IN, java.util.List.of("11", "12"))),
+            FilterExpression.condition(new FilterCondition("j", FilterOperator.IS_NULL, null)),
+            FilterExpression.condition(new FilterCondition("k", FilterOperator.IS_NOT_NULL, null)),
+            FilterExpression.condition(new FilterCondition("l", FilterOperator.LIKE, "x")),
+            FilterExpression.condition(new FilterCondition("m", FilterOperator.ILIKE, "y"))));
+    }
+
+    @Test
+    void withWhenDeAltoNivelAplicaSoloCuandoCorresponde()
+    {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+
+        DummyBuilder builder = new DummyBuilder()
+            .withWhen((String) null, s -> !s.isBlank(), (b, v) -> b.equalTo("nombre", v))
+            .withWhen("  ", s -> !s.isBlank(), (b, v) -> b.equalTo("nombre", v))
+            .withWhen("Ana", s -> !s.isBlank(), (b, v) -> {
+                calls.incrementAndGet();
+                b.equalTo("nombre", v);
+            })
+            .withWhen(false, b -> b.between("precio", 1, 2))
+            .withWhen(true, b -> b.between("precio", 3, 4));
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("nombre").equalTo("Ana")),
+            FilterExpression.condition(FilterCondition.where("precio").between(3, 4))));
     }
 
     @Test
@@ -101,7 +183,7 @@ class AbstractFilterBuilderTest
             .withConditions((java.util.List<FilterCondition>) null)
             .withConditions((FilterConditions) null)
             .withExpression(null)
-            .withFilterable(null);
+            .withFilterable((FilterableFields) null);
 
         assertThat(builder.build()).isEqualTo(FilterExpression.and());
     }

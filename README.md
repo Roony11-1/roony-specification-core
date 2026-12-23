@@ -56,6 +56,7 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 * Validación de sintaxis y valores.
 * Excepciones específicas mediante `FilterException`.
 * Parser y conversor extensibles mediante `IFilterParser` e `IValueConverter`.
+* Builder abstracto con capa fluida de alto nivel (`equalTo`, `iLike`, `between`, `withWhen`, allowlist unificada `withFilterable(Class<?>)`).
 * Ejecutor de referencia en memoria (`InMemoryFilter`) para pruebas y prototipos.
 * Sin dependencia de Spring.
 * Diseñado para ser utilizado por diferentes adaptadores de persistencia.
@@ -68,7 +69,7 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 <dependency>
     <groupId>io.github.roony11-1</groupId>
     <artifactId>roony-specification-core</artifactId>
-    <version>2.1.1</version>
+    <version>2.2.0</version>
 </dependency>
 ```
 
@@ -93,6 +94,43 @@ parser.parse("precio", "gte|100")
 ```
 
 `parse` devuelve un `Optional<FilterCondition>`: se vacía cuando el valor no representa un filtro (por ejemplo, `null` o cadena vacía).
+
+### Builder fluido (capa de alto nivel)
+
+`AbstractFilterBuilder` (base de todos los adaptadores: `FilterSpecificationBuilder`, `JpaPredicateBuilder`, `R2dbcCriteriaBuilder`) permite construir los filtros **directamente sobre el builder**, sin instanciar `FilterCondition` a mano. `withCondition(...)` sigue existiendo y es completamente compatible.
+
+```java
+var builder = new R2dbcCriteriaBuilder(new FilterConditions(), Producto.class)
+        .withFilterable(Producto.class)        // allowlist unificada (@Filterable del modelo)
+        .equalTo("estado", "PUBLICADO")        // capa de alto nivel
+        .greaterThan("stock", 0)
+        .withWhen(nombre, s -> !s.isBlank(), (b, value) -> b.iLike("nombre", value))
+        .withWhen(precioMin != null && precioMax != null,
+                b -> b.between("precio", precioMin, precioMax));
+
+Criteria criteria = builder.build();
+```
+
+Métodos de la capa de alto nivel (todos devuelven el mismo builder):
+
+| Método | Operador |
+| --- | --- |
+| `equalTo(field, value)` | `EQ` |
+| `notEqualTo(field, value)` | `NE` |
+| `greaterThan(field, value)` | `GT` |
+| `greaterThanOrEqualTo(field, value)` | `GTE` |
+| `lessThan(field, value)` | `LT` |
+| `lessThanOrEqualTo(field, value)` | `LTE` |
+| `between(field, min, max)` | `BETWEEN` |
+| `in(field, Collection<?>)` / `in(field, Object...)` | `IN` |
+| `isNull(field)` / `isNotNull(field)` | `IS_NULL` / `IS_NOT_NULL` |
+| `like(field, value)` / `iLike(field, value)` | `LIKE` / `ILIKE` |
+
+Condicionales y allowlist:
+
+- `withWhen(valor, predicado, (builder, valor) -> ...)` (alto nivel, `BiConsumer`) o `withWhen(valor, predicado, valor -> FilterCondition)` (clásico, `Function`).
+- `withWhen(boolean, builder -> ...)` (`Consumer`) o `withWhen(boolean, () -> FilterCondition)` (`Supplier`).
+- `withFilterable(Class<?>)`, `withFilterable(Class<?>, FilterableModel)` y `withFilterable(FilterableFields)`: la misma firma en todos los adaptadores. `null` como `FilterableFields` limpia la allowlist (castear si se pasa `null` literal por la sobrecarga con `Class`).
 
 ### Ejemplo con una lista
 
@@ -258,7 +296,7 @@ La misma `FilterExpression` debe significar lo mismo en memoria, JPA y R2DBC, sa
 | `OR` vacío | `false` | `cb.disjunction()` | **No representable**: `Criteria` no tiene literal falso independiente de una columna; debe rechazarse con `UNSUPPORTED_EXPRESSION` |
 | Campo anidado `a.b` | Sí (lectura por reflexión) | Sí (`PathResolver` por puntos, implica join) | **No**: se rechaza con `INVALID_FIELD`; usar un campo plano o un alias |
 | `LIKE` / `ILIKE` | Contiene (literal) | Contiene (`%...%` + `lower` en `ILIKE`) | Contiene (`%...%` + `ignoreCase(true)` en `ILIKE`) |
-| Allowlist (`FilterableFields`) | `validate`/`validateExpression` | `withFilterable(...)` en el builder Spring | Debe validarse con el mismo `withFilterable(...)` del builder abstracto |
+| Allowlist (`FilterableFields`) | `validate`/`validateExpression` | `withFilterable(FilterableFields)` / `withFilterable(Class<?>)` en el builder abstracto (heredado) | Debe validarse con el mismo `withFilterable(...)` del builder abstracto |
 
 Notas:
 
@@ -735,7 +773,7 @@ El proyecto utiliza versionado semántico mediante versiones publicadas en Maven
 La versión actual es:
 
 ```text
-2.1.1
+2.2.0
 ```
 
 ## Migración desde 1.x
