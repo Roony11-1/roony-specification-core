@@ -40,10 +40,24 @@ import io.github.roony11_1.specification.core.internal.FieldAccess;
  *       implementado por la entidad.</li>
  * </ul>
  * <p>
- * <b>Default-deny:</b> sin {@code @Filterable} y sin {@link FilterableModel},
- * nada es filtrable. Campo no declarado, nombre mal escrito, conflicto de
- * merge, tipo anidado no resoluble, reserva o ciclo => no filtrable /
- * {@link FilterException}. No se enumera al cliente la allowlist.
+ * <b>Politica ({@link FilterPolicy}):</b>
+ * <ul>
+ *   <li>{@link FilterPolicy#STRICT} (default): solo los campos con
+ *       {@link Filterable} o declarados en {@link FilterableModel} son
+ *       filtrables (<b>default-deny</b>).</li>
+ *   <li>{@link FilterPolicy#OPEN}: todos los campos legibles del modelo son
+ *       filtrables salvo los marcados con {@link NotFilterable}.</li>
+ * </ul>
+ * <p>
+ * <b>{@link NotFilterable} gana siempre</b> en ambas politicas, incluso si el
+ * mismo miembro tiene {@link Filterable}: el campo se rechaza con
+ * {@code INVALID_FIELD} y no se abre por alias.
+ * <p>
+ * <b>Default-deny (STRICT):</b> sin {@code @Filterable} y sin
+ * {@link FilterableModel}, nada es filtrable. Campo no declarado, nombre mal
+ * escrito, conflicto de merge, tipo anidado no resoluble, reserva o ciclo =>
+ * no filtrable / {@link FilterException}. No se enumera al cliente la
+ * allowlist.
  * <p>
  * <b>Alias:</b> {@link Filterable#externalName()} + {@link
  * FilterableModel#aliases()} (external -> internal) se unen; se chequea
@@ -83,19 +97,30 @@ public final class FilterableFields
      * classloaders. El overload con modelo explicito no se cachea, porque
      * la instancia del modelo puede variar entre llamadas.
      */
-    private static final ClassValue<FilterableFields> CACHE = new ClassValue<>()
+    private static final ClassValue<FilterableFields> CACHE_STRICT = new ClassValue<>()
     {
         @Override
         protected FilterableFields computeValue(Class<?> type)
         {
             FilterableModel implemented = modelFromEntity(type);
-            return build(type, implemented, implemented != null);
+            return build(type, implemented, implemented != null, FilterPolicy.STRICT);
+        }
+    };
+
+    private static final ClassValue<FilterableFields> CACHE_OPEN = new ClassValue<>()
+    {
+        @Override
+        protected FilterableFields computeValue(Class<?> type)
+        {
+            FilterableModel implemented = modelFromEntity(type);
+            return build(type, implemented, implemented != null, FilterPolicy.OPEN);
         }
     };
 
     private final Class<?> entity;
     private final FilterableModel model; // null si no hay modelo
     private final boolean modelPresent;
+    private final FilterPolicy policy;
     private final Map<String, ScannedMember> scannedAnnotated; // @Filterable por nombre interno
     private final Set<String> filterableFields; // internos + rutas nested explicitas
     private final Map<String, String> aliases; // external -> internal
@@ -105,6 +130,7 @@ public final class FilterableFields
         Class<?> entity,
         FilterableModel model,
         boolean modelPresent,
+        FilterPolicy policy,
         Map<String, ScannedMember> scannedAnnotated,
         Set<String> filterableFields,
         Map<String, String> aliases,
@@ -113,6 +139,7 @@ public final class FilterableFields
         this.entity = entity;
         this.model = model;
         this.modelPresent = modelPresent;
+        this.policy = policy != null ? policy : FilterPolicy.STRICT;
         this.scannedAnnotated = Collections.unmodifiableMap(new LinkedHashMap<>(scannedAnnotated));
         this.filterableFields = Collections.unmodifiableSet(new LinkedHashSet<>(filterableFields));
         this.aliases = Collections.unmodifiableMap(new LinkedHashMap<>(aliases));
@@ -122,8 +149,10 @@ public final class FilterableFields
     // ---------------- factories ----------------
 
     /**
-     * Escanea {@code entity}. Si {@code entity} implementa {@link
-     * FilterableModel}, ese modelo esta presente y manda.
+     * Escanea {@code entity}. Si {@code entity} tiene {@link FilterMode}, esa
+     * es la politica; si no, {@link FilterPolicy#STRICT}. Si implementa
+     * {@link FilterableModel}, ese modelo esta presente y manda en
+     * {@link FilterPolicy#STRICT}.
      *
      * @throws NullPointerException si {@code entity} es {@code null}
      */
@@ -131,8 +160,47 @@ public final class FilterableFields
     {
         Objects.requireNonNull(entity, "entity must not be null");
 
-        // cacheado por tipo: escaneo + modelo implementado, una sola vez
-        return CACHE.get(entity);
+        FilterPolicy annotated = policyFromAnnotation(entity);
+        FilterPolicy policy = annotated != null ? annotated : FilterPolicy.STRICT;
+
+        return policy == FilterPolicy.OPEN ? CACHE_OPEN.get(entity) : CACHE_STRICT.get(entity);
+    }
+
+    /**
+     * Politica declarada con {@link FilterMode} en {@code entity} (o en su
+     * jerarquia), o {@code null} si no hay anotacion.
+     */
+    public static FilterPolicy policyFromAnnotation(Class<?> entity)
+    {
+        if (entity == null)
+            return null;
+
+        for (Class<?> type : FieldAccess.hierarchy(entity))
+        {
+            FilterMode mode = type.getAnnotation(FilterMode.class);
+
+            if (mode != null)
+                return mode.value() != null ? mode.value() : FilterPolicy.STRICT;
+        }
+
+        return null;
+    }
+
+    /** Devuelve una vista equivalente con la politica indicada (cacheada en {@link #of(Class)}). */
+    public FilterableFields withPolicy(FilterPolicy policy)
+    {
+        FilterPolicy normalized = policy != null ? policy : FilterPolicy.STRICT;
+
+        if (normalized == this.policy)
+            return this;
+
+        return build(entity, model, modelPresent, normalized);
+    }
+
+    /** Politica con la que se construyo esta allowlist. */
+    public FilterPolicy policy()
+    {
+        return policy;
     }
 
     /**
@@ -177,7 +245,25 @@ public final class FilterableFields
     {
         Objects.requireNonNull(entity, "entity must not be null");
 
-        return build(entity, model, model != null);
+        FilterPolicy annotated = policyFromAnnotation(entity);
+        FilterPolicy policy = annotated != null ? annotated : FilterPolicy.STRICT;
+
+        return build(entity, model, model != null, policy);
+    }
+
+    /**
+     * Igual que {@link #of(Class, FilterableModel)} con politica explicita.
+     *
+     * @throws NullPointerException si {@code entity} es {@code null}
+     */
+    public static FilterableFields of(
+        Class<?> entity, FilterableModel model, FilterPolicy policy)
+    {
+        Objects.requireNonNull(entity, "entity must not be null");
+
+        FilterPolicy effective = policy != null ? policy : FilterPolicy.STRICT;
+
+        return build(entity, model, model != null, effective);
     }
 
     // ---------------- API ----------------
@@ -404,7 +490,7 @@ public final class FilterableFields
 
         // el resto es mas corto que key => recursion finita (ciclo de tipo no
         // genera recursion infinita; el camino explicito se valida aparte)
-        return nestedFields(rootType).isFilterable(sub);
+        return nestedFields(rootType, policy).isFilterable(sub);
     }
 
     private Set<FilterOperator> allowedOperatorsInternal(String field)
@@ -431,8 +517,9 @@ public final class FilterableFields
     {
         key = resolveInternalName(key);
 
-        // modelo presente => manda si restringe explicitamente
-        if (modelPresent)
+        // modelo presente => manda si restringe explicitamente (solo STRICT);
+        // en OPEN todos los campos legibles son filtrables salvo @NotFilterable
+        if (modelPresent && policy == FilterPolicy.STRICT)
         {
             Set<FilterOperator> fromModel = safeModelAllowedOperators(key);
 
@@ -452,7 +539,7 @@ public final class FilterableFields
                 return NO_OPERATORS;
 
             // el resto es mas corto que key => recursion finita; hoja ya validada
-            return nestedFields(rootType).allowedOperatorsFor(sub);
+            return nestedFields(rootType, policy).allowedOperatorsFor(sub);
         }
 
         // anotacion en el campo hoja (fusionada); vacio = todos
@@ -489,9 +576,11 @@ public final class FilterableFields
     // ---------------- construction ----------------
 
     private static FilterableFields build(
-        Class<?> entity, FilterableModel model, boolean modelPresent)
+        Class<?> entity, FilterableModel model, boolean modelPresent, FilterPolicy policy)
     {
-        // 1. escaneo @Filterable
+        FilterPolicy effectivePolicy = policy != null ? policy : FilterPolicy.STRICT;
+
+        // 1. escaneo @Filterable / @NotFilterable
         Map<String, ScannedMember> scanned = scanAnnotated(entity);
 
         // 2. conflictos + reservados + no legible => no se abre
@@ -507,7 +596,12 @@ public final class FilterableFields
         Set<String> filterable = new LinkedHashSet<>();
         Set<String> modelFields = modelPresent ? safeFilterableFields(model) : Set.of();
 
-        if (!modelPresent)
+        if (effectivePolicy == FilterPolicy.OPEN)
+        {
+            // OPEN: todos los campos legibles salvo @NotFilterable
+            filterable.addAll(scanOpenReadableNames(entity));
+        }
+        else if (!modelPresent)
         {
             for (ScannedMember member : scanned.values())
             {
@@ -527,6 +621,9 @@ public final class FilterableFields
                 if (RESERVED_FIELDS.contains(name) || conflicted.contains(name))
                     continue;
 
+                if (blockedByNotFilterable(scanned, name))
+                    continue;
+
                 if (name.indexOf('.') >= 0)
                 {
                     // camino explicito nested
@@ -541,9 +638,18 @@ public final class FilterableFields
             }
         }
 
-        // limpiar reservados/conflictos
+        // limpiar reservados/conflictos/@NotFilterable (gana siempre)
         filterable.removeAll(RESERVED_FIELDS);
         filterable.removeAll(conflicted);
+
+        for (ScannedMember member : scanned.values())
+        {
+            if (!member.notFilterable)
+                continue;
+
+            String blocked = member.name;
+            filterable.removeIf(name -> name.equals(blocked) || name.startsWith(blocked + "."));
+        }
 
         // 4. aliases (union; conflicto => falla cerrado)
         Map<String, String> aliases = new LinkedHashMap<>();
@@ -590,8 +696,33 @@ public final class FilterableFields
         Map<String, String> immutableAliases = Collections.unmodifiableMap(new LinkedHashMap<>(aliases));
 
         return new FilterableFields(
-            entity, model, modelPresent, scanned, immutableFilterable, immutableAliases,
+            entity, model, modelPresent, effectivePolicy,
+            scanned, immutableFilterable, immutableAliases,
             Collections.unmodifiableSet(new LinkedHashSet<>(conflicted)));
+    }
+
+    private static boolean blockedByNotFilterable(
+        Map<String, ScannedMember> scanned, String name)
+    {
+        if (name == null)
+            return false;
+
+        ScannedMember exact = scanned.get(name);
+
+        if (exact != null && exact.notFilterable)
+            return true;
+
+        int dot = name.indexOf('.');
+
+        if (dot > 0)
+        {
+            ScannedMember root = scanned.get(name.substring(0, dot));
+
+            if (root != null && root.notFilterable)
+                return true;
+        }
+
+        return false;
     }
 
     private static void addAlias(
@@ -695,11 +826,12 @@ public final class FilterableFields
                     for (RecordComponent component : components)
                     {
                         Filterable ann = component.getAnnotation(Filterable.class);
+                        boolean not = component.isAnnotationPresent(NotFilterable.class);
 
-                        if (ann != null)
+                        if (ann != null || not)
                         {
                             addScanned(out, entity, component.getName(),
-                                component.getType(), ann);
+                                component.getType(), ann, not);
                         }
                     }
                 }
@@ -718,11 +850,12 @@ public final class FilterableFields
                     continue; // transient no filtrable
 
                 Filterable ann = field.getAnnotation(Filterable.class);
+                boolean not = field.isAnnotationPresent(NotFilterable.class);
 
-                if (ann == null)
+                if (ann == null && !not)
                     continue;
 
-                addScanned(out, entity, field.getName(), field.getType(), ann);
+                addScanned(out, entity, field.getName(), field.getType(), ann, not);
             }
 
             // methods (getters JPA-style + accesores)
@@ -741,8 +874,9 @@ public final class FilterableFields
                     continue;
 
                 Filterable ann = method.getAnnotation(Filterable.class);
+                boolean not = method.isAnnotationPresent(NotFilterable.class);
 
-                if (ann == null)
+                if (ann == null && !not)
                     continue;
 
                 String name = derivedMethodName(type, method);
@@ -750,7 +884,7 @@ public final class FilterableFields
                 if (name == null || name.isBlank())
                     continue; // no legible => falla cerrado
 
-                addScanned(out, entity, name, method.getReturnType(), ann);
+                addScanned(out, entity, name, method.getReturnType(), ann, not);
             }
         }
 
@@ -758,14 +892,75 @@ public final class FilterableFields
         out.values().removeIf(m -> RESERVED_FIELDS.contains(m.name) || !m.readable);
 
         for (ScannedMember member : out.values())
-            member.filterable = member.readable && !member.conflict;
+            member.filterable = member.readable && !member.conflict && !member.notFilterable;
 
         return out;
     }
 
+    /**
+     * Nombres de miembros legibles del modelo para {@link FilterPolicy#OPEN};
+     * {@link NotFilterable} se aplica despues en {@link #build}.
+     */
+    private static Set<String> scanOpenReadableNames(Class<?> entity)
+    {
+        Set<String> candidates = new LinkedHashSet<>();
+
+        for (Class<?> type : FieldAccess.hierarchy(entity))
+        {
+            if (type.isRecord())
+            {
+                RecordComponent[] components = type.getRecordComponents();
+
+                if (components != null)
+                {
+                    for (RecordComponent component : components)
+                    {
+                        if (!RESERVED_FIELDS.contains(component.getName()))
+                            candidates.add(component.getName());
+                    }
+                }
+            }
+
+            for (Field field : type.getDeclaredFields())
+            {
+                if (field.isSynthetic() || Modifier.isStatic(field.getModifiers())
+                    || Modifier.isTransient(field.getModifiers()))
+                    continue;
+
+                if (!RESERVED_FIELDS.contains(field.getName()))
+                    candidates.add(field.getName());
+            }
+
+            for (Method method : type.getDeclaredMethods())
+            {
+                if (method.isSynthetic() || method.isBridge()
+                    || Modifier.isStatic(method.getModifiers())
+                    || method.getParameterCount() != 0
+                    || method.getReturnType() == void.class
+                    || method.getReturnType() == Void.class)
+                    continue;
+
+                String name = derivedMethodName(type, method);
+
+                if (name != null && !name.isBlank() && !RESERVED_FIELDS.contains(name))
+                    candidates.add(name);
+            }
+        }
+
+        Set<String> readable = new LinkedHashSet<>();
+
+        for (String name : candidates)
+        {
+            if (memberReadable(entity, name))
+                readable.add(name);
+        }
+
+        return readable;
+    }
+
     private static void addScanned(
         Map<String, ScannedMember> out, Class<?> entity,
-        String name, Class<?> type, Filterable ann)
+        String name, Class<?> type, Filterable ann, boolean notFilterable)
     {
         if (name == null || name.isBlank() || RESERVED_FIELDS.contains(name))
             return;
@@ -777,7 +972,11 @@ public final class FilterableFields
         if (member.type == null)
             member.type = memberType(entity, name) != null ? memberType(entity, name) : type;
 
-        member.merge(ann);
+        if (notFilterable)
+            member.notFilterable = true;
+
+        if (ann != null)
+            member.merge(ann);
     }
 
     private static String derivedMethodName(Class<?> type, Method method)
@@ -857,22 +1056,22 @@ public final class FilterableFields
         return member != null && member.nested;
     }
 
-    private static FilterableFields nestedFields(Class<?> type)
+    private static FilterableFields nestedFields(Class<?> type, FilterPolicy policy)
     {
         try
         {
-            return FilterableFields.of(type);
+            return FilterableFields.of(type).withPolicy(policy);
         }
         catch (RuntimeException e)
         {
-            return emptyNested(type); // tipo no resoluble => falla cerrado
+            return emptyNested(type, policy); // tipo no resoluble => falla cerrado
         }
     }
 
-    private static FilterableFields emptyNested(Class<?> type)
+    private static FilterableFields emptyNested(Class<?> type, FilterPolicy policy)
     {
         return new FilterableFields(
-            type, null, false, Map.of(), Set.of(), Map.of(), Set.of());
+            type, null, false, policy, Map.of(), Set.of(), Map.of(), Set.of());
     }
 
     /**
@@ -966,6 +1165,7 @@ public final class FilterableFields
         private String externalName = "";
         private boolean conflict;
         private boolean seen;
+        private boolean notFilterable;
 
         // filterable => escaneado + no reservado + legible + sin conflicto
         private boolean filterable;

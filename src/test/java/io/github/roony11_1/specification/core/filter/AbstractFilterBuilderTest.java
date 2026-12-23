@@ -13,13 +13,50 @@ class AbstractFilterBuilderTest
     record Producto(
         @Filterable String nombre,
         @Filterable(operators = FilterOperator.EQ) String estado,
-        String secreto)
+        String secreto,
+        @NotFilterable String bloqueado,
+        @Filterable @NotFilterable String ambos)
     {
+    }
+
+    @FilterMode(FilterPolicy.OPEN)
+    static class RepoOpen
+    {
+        String libre;
+        @Filterable @NotFilterable String ambos;
+        @NotFilterable String bloqueado;
+    }
+
+    @FilterMode(FilterPolicy.STRICT)
+    static class RepoStrict
+    {
+        @Filterable String permitido;
+        String libre;
     }
 
     /** Adaptador minimo: valida allowlist y devuelve la expresion efectiva. */
     static final class DummyBuilder extends AbstractFilterBuilder<DummyBuilder>
     {
+        DummyBuilder()
+        {
+            super();
+        }
+
+        DummyBuilder(Class<?> entityType)
+        {
+            super(entityType);
+        }
+
+        DummyBuilder(FilterPolicy defaultPolicy)
+        {
+            super(defaultPolicy);
+        }
+
+        DummyBuilder(Class<?> entityType, FilterPolicy defaultPolicy)
+        {
+            super(entityType, defaultPolicy);
+        }
+
         @Override
         protected DummyBuilder self()
         {
@@ -227,5 +264,200 @@ class AbstractFilterBuilderTest
             .withFilterable((FilterableFields) null);
 
         assertThat(builder.build()).isEqualTo(FilterExpression.and());
+    }
+
+    // ---- Politica STRICT / OPEN y @NotFilterable ----
+
+    private static void assertInvalidField(DummyBuilder builder)
+    {
+        assertThatThrownBy(builder::build)
+            .isInstanceOfSatisfying(FilterException.class, ex ->
+                assertThat(ex.getCode()).isEqualTo(FilterErrorCode.INVALID_FIELD));
+    }
+
+    @Test
+    void defaultDelBuilderEsStrictYRechazaCampoSinAnotacion()
+    {
+        DummyBuilder builder = new DummyBuilder(Producto.class)
+            .equalTo("secreto", "x");
+
+        assertInvalidField(builder);
+    }
+
+    @Test
+    void openPermiteCampoSinAnotacion()
+    {
+        DummyBuilder builder = new DummyBuilder(Producto.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("secreto", "x");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("secreto").equalTo("x"))));
+    }
+
+    @Test
+    void openRechazaCampoConNotFilterable()
+    {
+        DummyBuilder builder = new DummyBuilder(Producto.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("bloqueado", "x");
+
+        assertInvalidField(builder);
+    }
+
+    @Test
+    void strictRechazaCampoConFilterableYNotFilterable()
+    {
+        DummyBuilder builder = new DummyBuilder(Producto.class)
+            .equalTo("ambos", "x");
+
+        assertInvalidField(builder);
+    }
+
+    @Test
+    void openRechazaCampoConFilterableYNotFilterable()
+    {
+        DummyBuilder builder = new DummyBuilder(Producto.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("ambos", "x");
+
+        assertInvalidField(builder);
+    }
+
+    @Test
+    void filterModeOpenDelModeloPermiteCampoSinAnotacion()
+    {
+        DummyBuilder builder = new DummyBuilder(RepoOpen.class)
+            .equalTo("libre", "x");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("libre").equalTo("x"))));
+    }
+
+    @Test
+    void filterModeOpenDelModeloSigueBloqueandoNotFilterable()
+    {
+        assertInvalidField(new DummyBuilder(RepoOpen.class).equalTo("bloqueado", "x"));
+        assertInvalidField(new DummyBuilder(RepoOpen.class).equalTo("ambos", "x"));
+    }
+
+    @Test
+    void overrideDelBuilderGanaSobreFilterModeDelModelo()
+    {
+        // Modelo OPEN, builder fuerza STRICT
+        assertInvalidField(new DummyBuilder(RepoOpen.class)
+            .policy(FilterPolicy.STRICT)
+            .equalTo("libre", "x"));
+
+        // Modelo STRICT, builder fuerza OPEN
+        DummyBuilder builder = new DummyBuilder(RepoStrict.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("libre", "x");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("libre").equalTo("x"))));
+    }
+
+    @Test
+    void filterModeDelModeloGanaSobreDefaultGlobalDelBuilder()
+    {
+        // Global OPEN, modelo STRICT => STRICT
+        assertInvalidField(new DummyBuilder(RepoStrict.class, FilterPolicy.OPEN)
+            .equalTo("libre", "x"));
+
+        // Global STRICT, modelo OPEN => OPEN
+        DummyBuilder builder = new DummyBuilder(RepoOpen.class, FilterPolicy.STRICT)
+            .equalTo("libre", "x");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("libre").equalTo("x"))));
+    }
+
+    @Test
+    void overrideDelBuilderGanaSobreDefaultGlobalDelBuilder()
+    {
+        DummyBuilder builder = new DummyBuilder(RepoStrict.class, FilterPolicy.OPEN)
+            .policy(FilterPolicy.STRICT)
+            .equalTo("libre", "x");
+
+        assertInvalidField(builder);
+    }
+
+    @Test
+    @SuppressWarnings("removal")
+    void withFilterableDeprecadoSigueFuncionandoIgual()
+    {
+        DummyBuilder permitido = new DummyBuilder()
+            .withFilterable(Producto.class)
+            .equalTo("estado", "ACTIVO");
+
+        assertThat(permitido.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("estado").equalTo("ACTIVO"))));
+
+        assertInvalidField(new DummyBuilder()
+            .withFilterable(Producto.class)
+            .equalTo("secreto", "x"));
+    }
+
+    @Test
+    void withFilterableNullLimpiaAllowlistAunConClaseEnConstructor()
+    {
+        DummyBuilder builder = new DummyBuilder(Producto.class)
+            .withFilterable((FilterableFields) null)
+            .equalTo("secreto", "x");
+
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("secreto").equalTo("x"))));
+    }
+
+    record ProductoRecord(
+        @Filterable String nombre,
+        @NotFilterable String secreto,
+        String libre)
+    {
+    }
+
+    @Test
+    void notFilterableEnRecordComponentGanaEnAmbasPoliticas()
+    {
+        assertInvalidField(new DummyBuilder(ProductoRecord.class)
+            .equalTo("secreto", "x"));
+        assertInvalidField(new DummyBuilder(ProductoRecord.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("secreto", "x"));
+
+        // En STRICT, libre no esta anotado => rechazado; en OPEN pasa
+        assertInvalidField(new DummyBuilder(ProductoRecord.class)
+            .equalTo("libre", "x"));
+        assertThat(new DummyBuilder(ProductoRecord.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("libre", "x")
+            .build()).isNotNull();
+    }
+
+    static class Getters
+    {
+        private String nombre = "n";
+        private String secreto = "s";
+
+        @Filterable
+        public String getNombre()
+        {
+            return nombre;
+        }
+
+        @NotFilterable
+        public String getSecreto()
+        {
+            return secreto;
+        }
+    }
+
+    @Test
+    void notFilterableEnGetterGanaSobreFilterable()
+    {
+        assertInvalidField(new DummyBuilder(Getters.class)
+            .policy(FilterPolicy.OPEN)
+            .equalTo("secreto", "x"));
     }
 }

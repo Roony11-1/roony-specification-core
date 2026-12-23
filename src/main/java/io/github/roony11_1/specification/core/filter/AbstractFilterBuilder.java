@@ -13,27 +13,84 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
 {
     private final FilterConditions conditions;
     private FilterExpression expression;
-    private FilterableFields filterableFields;
+    private FilterableFields explicitFilterableFields;
+    private Class<?> filterEntityType;
+    /**
+     * Default de la politica directamente en el builder: {@link FilterPolicy#STRICT}.
+     * Un override explicito ({@link #policy(FilterPolicy)}) o {@link FilterMode}
+     * en el modelo tienen prioridad; este default puede ser sustituido por la
+     * configuracion global del adaptador (por ejemplo Spring Boot) sin marcar
+     * un override.
+     */
+    private FilterPolicy defaultFilterPolicy = FilterPolicy.STRICT;
+    private FilterPolicy filterPolicyOverride;
 
     protected AbstractFilterBuilder()
     {
-        this.conditions = new FilterConditions();
+        this((FilterConditions) null, (Class<?>) null, FilterPolicy.STRICT);
     }
 
     protected AbstractFilterBuilder(FilterConditions conditions)
+    {
+        this(conditions, (Class<?>) null, FilterPolicy.STRICT);
+    }
+
+    protected AbstractFilterBuilder(List<FilterCondition> conditions)
+    {
+        this(conditions, (Class<?>) null, FilterPolicy.STRICT);
+    }
+
+    protected AbstractFilterBuilder(Class<?> entityType)
+    {
+        this((FilterConditions) null, entityType, FilterPolicy.STRICT);
+    }
+
+    protected AbstractFilterBuilder(FilterConditions conditions, Class<?> entityType)
+    {
+        this(conditions, entityType, FilterPolicy.STRICT);
+    }
+
+    protected AbstractFilterBuilder(List<FilterCondition> conditions, Class<?> entityType)
+    {
+        this(conditions, entityType, FilterPolicy.STRICT);
+    }
+
+    protected AbstractFilterBuilder(FilterPolicy defaultFilterPolicy)
+    {
+        this((FilterConditions) null, (Class<?>) null, defaultFilterPolicy);
+    }
+
+    protected AbstractFilterBuilder(Class<?> entityType, FilterPolicy defaultFilterPolicy)
+    {
+        this((FilterConditions) null, entityType, defaultFilterPolicy);
+    }
+
+    protected AbstractFilterBuilder(
+        FilterConditions conditions, Class<?> entityType, FilterPolicy defaultFilterPolicy)
     {
         this.conditions = new FilterConditions();
 
         if (conditions != null)
             this.conditions.addAll(conditions.getConditions());
+
+        this.filterEntityType = entityType;
+
+        if (defaultFilterPolicy != null)
+            this.defaultFilterPolicy = defaultFilterPolicy;
     }
 
-    protected AbstractFilterBuilder(List<FilterCondition> conditions)
+    protected AbstractFilterBuilder(
+        List<FilterCondition> conditions, Class<?> entityType, FilterPolicy defaultFilterPolicy)
     {
         this.conditions = new FilterConditions();
 
         if (conditions != null)
             this.conditions.addAll(conditions);
+
+        this.filterEntityType = entityType;
+
+        if (defaultFilterPolicy != null)
+            this.defaultFilterPolicy = defaultFilterPolicy;
     }
 
     protected abstract SELF self();
@@ -85,48 +142,133 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
     }
 
     /**
-     * Allowlist opcional ({@code default-deny}): si esta presente, cada
-     * adaptador debe validar la expresion efectiva antes de construir
-     * (ver {@link #validateEffectiveExpression()}). Es la misma
-     * configuracion para JPA, R2DBC y cualquier adaptador futuro.
-     * Tipico: {@code withFilterable(FilterableFields.of(Producto.class))}.
-     * {@code null} limpia la allowlist (sin validacion), en linea con el
-     * resto de entradas opcionales tolerantes del builder.
+     * Allowlist opcional explicita. Si esta presente, cada adaptador valida
+     * la expresion efectiva antes de construir (ver
+     * {@link #validateEffectiveExpression()}). La politica efectiva se
+     * resuelve con {@link #effectiveFilterPolicy()}: override del builder
+     * ({@link #policy(FilterPolicy)}) &gt; {@link FilterMode} del modelo &gt;
+     * default configurado en el builder. {@code null} limpia la allowlist
+     * (sin validacion), en linea con el resto de entradas opcionales
+     * tolerantes del builder.
      */
     public SELF withFilterable(FilterableFields fields)
     {
-        this.filterableFields = fields;
+        this.explicitFilterableFields = fields;
+
+        if (fields == null)
+            this.filterEntityType = null; // null limpia la allowlist tambien si vino por constructor
+
         return self();
     }
 
     /**
-     * Allowlist a partir de las anotaciones {@link Filterable} del modelo:
-     * equivalente a {@code withFilterable(FilterableFields.of(entityType))}.
-     * Es la firma unica en core (JPA, Spring, R2DBC y futuros adaptadores).
+     * Atajo historico equivalente a configurar la allowlist a partir de las
+     * anotaciones del modelo. La clase de entidad debe pasarse por el
+     * constructor del builder; este metodo se conserva deprecado para
+     * compatibilidad durante una minor (se eliminara en la siguiente).
+     * Sigue funcionando igual que antes de la deprecacion.
      *
      * @throws NullPointerException si {@code entityType} es {@code null}
+     * @deprecated pasar la clase de entidad al constructor del builder y usar
+     *             {@link #policy(FilterPolicy)} para el override de politica
      */
+    @Deprecated(forRemoval = true)
     public SELF withFilterable(Class<?> entityType)
     {
         Objects.requireNonNull(entityType, "entityType must not be null");
-        return withFilterable(FilterableFields.of(entityType));
+        this.filterEntityType = entityType;
+        this.explicitFilterableFields = FilterableFields.of(entityType);
+        return self();
     }
 
     /**
      * Allowlist a partir de un {@link FilterableModel} explicito (gana sobre
-     * las anotaciones del modelo), mas las anotaciones del tipo anidado.
+     * las anotaciones del modelo en {@link FilterPolicy#STRICT}), mas las
+     * anotaciones del tipo anidado. Se conserva deprecado; la clase de entidad
+     * va en el constructor del builder.
      *
      * @throws NullPointerException si {@code entityType} es {@code null}
+     * @deprecated pasar la clase de entidad al constructor del builder
      */
+    @Deprecated(forRemoval = true)
     public SELF withFilterable(Class<?> entityType, FilterableModel model)
     {
         Objects.requireNonNull(entityType, "entityType must not be null");
-        return withFilterable(FilterableFields.of(entityType, model));
+        this.filterEntityType = entityType;
+        this.explicitFilterableFields = FilterableFields.of(entityType, model);
+        return self();
+    }
+
+    /**
+     * Override puntual de la politica de filtrado del builder. Si se llama,
+     * gana sobre {@link FilterMode} del modelo, sobre la configuracion global
+     * y sobre el default {@link FilterPolicy#STRICT}. {@code null} limpia el
+     * override y vuelve a la resolucion normal.
+     */
+    public SELF policy(FilterPolicy policy)
+    {
+        this.filterPolicyOverride = policy;
+        return self();
+    }
+
+    /**
+     * Politica efectiva segun la precedencia: override del builder &gt;
+     * {@link FilterMode} del modelo &gt; default configurado (global) &gt;
+     * {@link FilterPolicy#STRICT} directo en el builder.
+     */
+    protected final FilterPolicy effectiveFilterPolicy()
+    {
+        if (filterPolicyOverride != null)
+            return filterPolicyOverride;
+
+        if (filterEntityType != null)
+        {
+            FilterPolicy fromModel = FilterableFields.policyFromAnnotation(filterEntityType);
+
+            if (fromModel != null)
+                return fromModel;
+        }
+
+        if (explicitFilterableFields != null
+            && explicitFilterableFields.policy() != FilterPolicy.STRICT)
+            return explicitFilterableFields.policy();
+
+        return defaultFilterPolicy;
+    }
+
+    /**
+     * {@link FilterableFields} efectivos tras aplicar la politica resuelta.
+     * {@code null} si no hay allowlist configurada (ni por constructor ni
+     * explicitamente).
+     */
+    protected final FilterableFields resolveFilterableFields()
+    {
+        FilterPolicy policy = effectiveFilterPolicy();
+
+        if (explicitFilterableFields != null)
+            return explicitFilterableFields.withPolicy(policy);
+
+        if (filterEntityType != null)
+            return FilterableFields.of(filterEntityType).withPolicy(policy);
+
+        return null;
     }
 
     protected final FilterableFields filterableFields()
     {
-        return filterableFields;
+        return resolveFilterableFields();
+    }
+
+    protected final Class<?> filterEntityType()
+    {
+        return filterEntityType;
+    }
+
+    /** Cambia el default de politica sin marcar un override explicito. */
+    protected final void withDefaultFilterPolicy(FilterPolicy defaultFilterPolicy)
+    {
+        if (defaultFilterPolicy != null)
+            this.defaultFilterPolicy = defaultFilterPolicy;
     }
 
     /**
@@ -139,13 +281,30 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
     }
 
     /**
-     * Valida la expresion efectiva contra la allowlist, si hay una
-     * configurada. Los adaptadores deben llamarlo al inicio de su build.
+     * Valida la expresion efectiva contra la allowlist efectiva (si hay una
+     * configurada). Los adaptadores deben llamarlo al inicio de su build.
      */
     protected final void validateEffectiveExpression()
     {
-        if (filterableFields != null)
-            filterableFields.validateExpression(resolveEffectiveExpression());
+        FilterableFields fields = resolveFilterableFields();
+
+        if (fields != null)
+            fields.validateExpression(resolveEffectiveExpression());
+    }
+
+    /**
+     * Valida una expresion concreta contra la allowlist efectiva, si hay una
+     * configurada. Util para adaptadores que reciben la expresion ya resuelta.
+     */
+    protected final void validateExpression(FilterExpression expression)
+    {
+        if (expression == null)
+            return;
+
+        FilterableFields fields = resolveFilterableFields();
+
+        if (fields != null)
+            fields.validateExpression(expression);
     }
 
     /**

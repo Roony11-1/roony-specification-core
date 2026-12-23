@@ -7,12 +7,12 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marca un campo de un modelo como filtrable.
+ * Marca un campo de un modelo como filtrable en la politica
+ * {@link FilterPolicy#STRICT} (default-deny).
  * <p>
- * Fuente primaria del conjunto de campos filtrables de un modelo (estrategia
- * hibrida; ver {@code FilterableModel}). Un campo sin esta anotacion no es
- * filtrable: <b>default-deny</b>. Nombre mal escrito o desconocido no abre el
- * campo.
+ * <b>Gana {@link NotFilterable}:</b> si un miembro lleva ambas anotaciones,
+ * {@code @NotFilterable} prevalece en cualquier politica y el campo se rechaza.
+ * Nombre mal escrito o desconocido no abre el campo.
  * <p>
  * Se puede colocar sobre campos ({@code FIELD}), getters ({@code METHOD}) y
  * componentes de record ({@code RECORD_COMPONENT}). No aplica a campos

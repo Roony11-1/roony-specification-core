@@ -11,10 +11,13 @@ import java.util.Set;
  * <p>
  * <b>Opcional</b>; complementa la fuente primaria {@link Filterable}
  * (estrategia hibrida). Si un modelo esta presente (la entidad implementa
- * esta interfaz o se pasa explicitamente), <b>manda</b> (override):
- * {@link #filterableFields()} define el conjunto filtrable; {@code @Filterable}
- * no amplia un modelo presente. <b>Default-deny</b>: nada filtrable salvo lo
- * declarado. La semantica exacta de presencia/merge se resuelve en
+ * esta interfaz o se pasa explicitamente), <b>manda</b> (override) en
+ * {@link FilterPolicy#STRICT}: {@link #filterableFields()} define el conjunto
+ * filtrable; {@code @Filterable} no amplia un modelo presente.
+ * <b>Default-deny</b>: nada filtrable salvo lo declarado.
+ * {@link NotFilterable} gana siempre, tambien sobre el modelo. En
+ * {@link FilterPolicy#OPEN} todos los campos legibles son filtrables salvo
+ * {@link NotFilterable}. La semantica exacta de presencia/merge se resuelve en
  * {@code FilterableFields}.
  * <p>
  * Interface pura; sin Spring; sin nueva dependencia. Los {@code Set}/
