@@ -266,6 +266,25 @@ public abstract class AbstractFilterBuilder<SELF extends AbstractFilterBuilder<S
         return self();
     }
 
+    /**
+     * Variante compacta de alto nivel: si {@code value} no es {@code null}
+     * (y no es un {@link String} en blanco) ejecuta la accion sobre el propio
+     * builder recibiendo el valor, sin repetir un predicado trivial. Por
+     * ejemplo {@code .withWhen(nombre, (b, v) -> b.iLike("nombre", v))}.
+     * Los valores booleanos o numericos falsy ({@code false}, {@code 0}) se
+     * consideran presentes.
+     */
+    public <T> SELF withWhen(T value, BiConsumer<SELF, ? super T> action)
+    {
+        Objects.requireNonNull(action, "action must not be null");
+
+        if (value == null || (value instanceof String text && text.isBlank()))
+            return self();
+
+        action.accept(self(), value);
+        return self();
+    }
+
     public SELF withWhen(boolean enabled, Supplier<FilterCondition> conditionSupplier)
     {
         Objects.requireNonNull(conditionSupplier, "conditionSupplier must not be null");

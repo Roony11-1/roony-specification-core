@@ -177,6 +177,47 @@ class AbstractFilterBuilderTest
     }
 
     @Test
+    void withWhenCompactoOmiteNulosYBlancosYRespetaFalsy()
+    {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+
+        DummyBuilder builder = new DummyBuilder()
+            .withWhen((String) null, (b, v) -> {
+                calls.incrementAndGet();
+                b.equalTo("nombre", v);
+            })
+            .withWhen("", (b, v) -> {
+                calls.incrementAndGet();
+                b.equalTo("nombre", v);
+            })
+            .withWhen("  ", (b, v) -> {
+                calls.incrementAndGet();
+                b.equalTo("nombre", v);
+            })
+            .withWhen("Ana", (b, v) -> {
+                calls.incrementAndGet();
+                b.equalTo("nombre", v);
+            })
+            .withWhen(false, (b, v) -> b.equalTo("destacado", v))
+            .withWhen(0, (b, v) -> b.greaterThan("stock", v));
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(builder.build()).isEqualTo(FilterExpression.and(
+            FilterExpression.condition(FilterCondition.where("nombre").equalTo("Ana")),
+            FilterExpression.condition(FilterCondition.where("destacado").equalTo(false)),
+            FilterExpression.condition(FilterCondition.where("stock").greaterThan(0))));
+    }
+
+    @Test
+    void withWhenCompactoExigeAccionAunqueElValorSeaNulo()
+    {
+        DummyBuilder builder = new DummyBuilder();
+
+        assertThatThrownBy(() -> builder.withWhen((String) null, (java.util.function.BiConsumer<DummyBuilder, ? super String>) null))
+            .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
     void nulosToleradosSonDocumentadosComoAusentes()
     {
         DummyBuilder builder = new DummyBuilder()

@@ -69,7 +69,7 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 <dependency>
     <groupId>io.github.roony11-1</groupId>
     <artifactId>roony-specification-core</artifactId>
-    <version>2.2.0</version>
+    <version>2.3.0</version>
 </dependency>
 ```
 
@@ -104,7 +104,7 @@ var builder = new R2dbcCriteriaBuilder(new FilterConditions(), Producto.class)
         .withFilterable(Producto.class)        // allowlist unificada (@Filterable del modelo)
         .equalTo("estado", "PUBLICADO")        // capa de alto nivel
         .greaterThan("stock", 0)
-        .withWhen(nombre, s -> !s.isBlank(), (b, value) -> b.iLike("nombre", value))
+        .withWhen(nombre, (b, value) -> b.iLike("nombre", value))
         .withWhen(precioMin != null && precioMax != null,
                 b -> b.between("precio", precioMin, precioMax));
 
@@ -128,6 +128,7 @@ Métodos de la capa de alto nivel (todos devuelven el mismo builder):
 
 Condicionales y allowlist:
 
+- `withWhen(valor, (builder, valor) -> ...)` (compacto, `BiConsumer`): omite `null` y `String` en blanco; `false` y `0` se consideran presentes.
 - `withWhen(valor, predicado, (builder, valor) -> ...)` (alto nivel, `BiConsumer`) o `withWhen(valor, predicado, valor -> FilterCondition)` (clásico, `Function`).
 - `withWhen(boolean, builder -> ...)` (`Consumer`) o `withWhen(boolean, () -> FilterCondition)` (`Supplier`).
 - `withFilterable(Class<?>)`, `withFilterable(Class<?>, FilterableModel)` y `withFilterable(FilterableFields)`: la misma firma en todos los adaptadores. `null` como `FilterableFields` limpia la allowlist (castear si se pasa `null` literal por la sobrecarga con `Class`).
@@ -773,7 +774,7 @@ El proyecto utiliza versionado semántico mediante versiones publicadas en Maven
 La versión actual es:
 
 ```text
-2.2.0
+2.3.0
 ```
 
 ## Migración desde 1.x
