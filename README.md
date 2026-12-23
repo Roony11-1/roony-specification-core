@@ -56,7 +56,8 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 * Validación de sintaxis y valores.
 * Excepciones específicas mediante `FilterException`.
 * Parser y conversor extensibles mediante `IFilterParser` e `IValueConverter`.
-* Builder abstracto con capa fluida de alto nivel (`equalTo`, `iLike`, `between`, `withWhen`, allowlist unificada `withFilterable(Class<?>)`).
+* Builder abstracto con capa fluida de alto nivel (`equalTo`, `iLike`, `between`, `withWhen`) y allowlist opcional con política `STRICT`/`OPEN` (`@Filterable`, `@NotFilterable`, `@FilterMode`, `policy(...)`); la clase de entidad se pasa directa al constructor del builder.
+* `@NotFilterable` gana siempre en ambas políticas, incluso si el mismo campo tiene `@Filterable`.
 * Ejecutor de referencia en memoria (`InMemoryFilter`) para pruebas y prototipos.
 * Sin dependencia de Spring.
 * Diseñado para ser utilizado por diferentes adaptadores de persistencia.
@@ -69,7 +70,7 @@ De esta forma, el core define **qué significa un filtro**, mientras que los mó
 <dependency>
     <groupId>io.github.roony11-1</groupId>
     <artifactId>roony-specification-core</artifactId>
-    <version>2.3.0</version>
+    <version>2.4.0</version>
 </dependency>
 ```
 
@@ -101,7 +102,7 @@ parser.parse("precio", "gte|100")
 
 ```java
 var builder = new R2dbcCriteriaBuilder(new FilterConditions(), Producto.class)
-        .withFilterable(Producto.class)        // allowlist unificada (@Filterable del modelo)
+        .policy(FilterPolicy.STRICT)           // opcional: override puntual (STRICT por defecto)
         .equalTo("estado", "PUBLICADO")        // capa de alto nivel
         .greaterThan("stock", 0)
         .withWhen(nombre, (b, value) -> b.iLike("nombre", value))
@@ -110,6 +111,8 @@ var builder = new R2dbcCriteriaBuilder(new FilterConditions(), Producto.class)
 
 Criteria criteria = builder.build();
 ```
+
+La clase de entidad se pasa **directa al constructor del builder** (o a la factoría de Spring: `factory.create(Producto.class)`, `FilterSpecificationBuilder.builder(Producto.class)`). Con esa clase el builder aplica la allowlist automáticamente: `@FilterMode` del modelo o, si no hay, `FilterPolicy.STRICT` (default-deny).
 
 Métodos de la capa de alto nivel (todos devuelven el mismo builder):
 
@@ -131,7 +134,8 @@ Condicionales y allowlist:
 - `withWhen(valor, (builder, valor) -> ...)` (compacto, `BiConsumer`): omite `null` y `String` en blanco; `false` y `0` se consideran presentes.
 - `withWhen(valor, predicado, (builder, valor) -> ...)` (alto nivel, `BiConsumer`) o `withWhen(valor, predicado, valor -> FilterCondition)` (clásico, `Function`).
 - `withWhen(boolean, builder -> ...)` (`Consumer`) o `withWhen(boolean, () -> FilterCondition)` (`Supplier`).
-- `withFilterable(Class<?>)`, `withFilterable(Class<?>, FilterableModel)` y `withFilterable(FilterableFields)`: la misma firma en todos los adaptadores. `null` como `FilterableFields` limpia la allowlist (castear si se pasa `null` literal por la sobrecarga con `Class`).
+- `withFilterable(FilterableFields)` (allowlist explícita; `null` la limpia) y `policy(FilterPolicy)` (override puntual de la política; `null` vuelve a la resolución normal). Los overloads `withFilterable(Class<?>)` y `withFilterable(Class<?>, FilterableModel)` quedan **deprecados** (`@Deprecated(forRemoval = true)`) y siguen funcionando igual durante la minor: la clase de entidad debe pasarse al constructor del builder o a la factoría.
+- Precedencia de la política: override del builder (`policy(...)`) > `@FilterMode` del modelo > propiedad global del adaptador (en Spring `roony.specification.filter-policy`) > default `FilterPolicy.STRICT` declarado en `AbstractFilterBuilder`.
 
 ### Ejemplo con una lista
 
@@ -297,7 +301,7 @@ La misma `FilterExpression` debe significar lo mismo en memoria, JPA y R2DBC, sa
 | `OR` vacío | `false` | `cb.disjunction()` | **No representable**: `Criteria` no tiene literal falso independiente de una columna; debe rechazarse con `UNSUPPORTED_EXPRESSION` |
 | Campo anidado `a.b` | Sí (lectura por reflexión) | Sí (`PathResolver` por puntos, implica join) | **No**: se rechaza con `INVALID_FIELD`; usar un campo plano o un alias |
 | `LIKE` / `ILIKE` | Contiene (literal) | Contiene (`%...%` + `lower` en `ILIKE`) | Contiene (`%...%` + `ignoreCase(true)` en `ILIKE`) |
-| Allowlist (`FilterableFields`) | `validate`/`validateExpression` | `withFilterable(FilterableFields)` / `withFilterable(Class<?>)` en el builder abstracto (heredado) | Debe validarse con el mismo `withFilterable(...)` del builder abstracto |
+| Allowlist (`FilterableFields`) | `validate`/`validateExpression` | Clase de entidad en el constructor del builder (o `withFilterable(FilterableFields)`); política `policy(...)`/`@FilterMode` | Debe validarse con la misma clase/allowlist del builder abstracto |
 
 Notas:
 
@@ -450,15 +454,59 @@ Con la allowlist de campos filtrables (ver [Campos filtrables (allowlist)](#camp
 
 ## Campos filtrables (allowlist)
 
-Permite que un modelo declare **qué campos se pueden filtrar** (y con qué operadores) y que **`roony-specification-core` rechace** cualquier `FilterCondition` sobre un campo no declarado. **Default-deny / seguridad:** si el modelo no declara nada (ni anotación ni clase de config), **no es filtrable**.
+Permite que un modelo declare **qué campos se pueden filtrar** (y con qué operadores) y que **`roony-specification-core` rechace** cualquier `FilterCondition` sobre un campo no declarado. Por defecto la política es **`STRICT` (default-deny / seguridad):** si el modelo no declara nada (ni anotación ni clase de config), **no es filtrable**. La política **`OPEN`** es opcional y permite todos los campos legibles salvo los marcados con **`@NotFilterable`**.
 
-Es **opt-in** y **aditivo, sin breaking**: `DefaultFilterParser` por defecto **no** se restringe (las firmas actuales permiten todo), **`IFilterSyntax` no sirve** para restringir, no hay nueva dependencia ni nueva enumeración de error (se reutilizan `FilterException`, `FilterErrorCode`, `FilterCondition`, `FilterOperator`), no se enumera al cliente la allowlist, no se toca Spring/JPA/R2DBC. **El rechazo ocurre en `core`, no en query-params ni Spring.**
+Es **opt-in** y **aditivo**: `DefaultFilterParser` por defecto **no** se restringe (las firmas actuales permiten todo), **`IFilterSyntax` no sirve** para restringir, no hay nueva dependencia ni nueva enumeración de error (se reutilizan `FilterException`, `FilterErrorCode`, `FilterCondition`, `FilterOperator`), no se enumera al cliente la allowlist. **El rechazo ocurre en `core`, no en query-params ni Spring.**
+
+### Políticas de filtrado (`FilterPolicy`, `@FilterMode`, `@NotFilterable`)
+
+| Elemento | Paquete | Descripción |
+| --- | --- | --- |
+| `FilterPolicy` | `io.github.roony11_1.specification.core.filter` | Enum `STRICT` (solo campos con `@Filterable`/`FilterableModel`) y `OPEN` (todos los campos legibles salvo `@NotFilterable`). |
+| `@FilterMode(FilterPolicy)` | `io.github.roony11_1.specification.core.filter` | Anotación de tipo (`@Target(TYPE)`, runtime); declara la política por defecto del modelo. Default `STRICT`. |
+| `@NotFilterable` | `io.github.roony11_1.specification.core.filter` | Sobre `FIELD`, `METHOD` o `RECORD_COMPONENT`; excluye el campo en **ambas** políticas. **Gana siempre**, aunque el mismo miembro también tenga `@Filterable`. |
+| `policy(FilterPolicy)` | `AbstractFilterBuilder` | Override puntual del builder; `null` limpia el override. |
+
+Precedencia de resolución de la política:
+
+1. Override explícito del builder: `builder.policy(FilterPolicy)`.
+2. `@FilterMode` en el modelo (o su jerarquía).
+3. Propiedad global del adaptador (en Spring: `roony.specification.filter-policy`).
+4. Default `FilterPolicy.STRICT` declarado directamente en `AbstractFilterBuilder`.
+
+La clase de entidad se pasa **directa al constructor** del builder/factoría (`new JpaPredicateBuilder(Producto.class)`, `factory.create(Producto.class)`, `FilterSpecificationBuilder.builder(Producto.class)`), lo que activa la allowlist automáticamente. `withFilterable(Class<?>)` y `withFilterable(Class<?>, FilterableModel)` quedan deprecados (`@Deprecated(forRemoval = true)`) y mantienen su comportamiento durante la minor.
+
+```java
+@FilterMode(FilterPolicy.OPEN)
+public class Producto
+{
+    String libre;                          // filtrable en OPEN
+
+    @NotFilterable
+    String secreto;                        // rechazado SIEMPRE (INVALID_FIELD)
+
+    @Filterable @NotFilterable
+    String ambos;                          // @NotFilterable gana => rechazado
+
+    @Filterable
+    String nombre;                         // STRICT: permitido; OPEN: permitido con sus operadores
+}
+
+// STRICT (default) + campo sin @Filterable => INVALID_FIELD
+new JpaPredicateBuilder(Producto.class).equalTo("libre", "x");
+
+// OPEN permite libre, sigue rechazando secreto y ambos
+new JpaPredicateBuilder(Producto.class).policy(FilterPolicy.OPEN).equalTo("libre", "x");
+
+// El override del builder gana sobre @FilterMode y sobre la propiedad global
+new JpaPredicateBuilder(Producto.class).policy(FilterPolicy.STRICT).equalTo("libre", "x");
+```
 
 ### Estrategia híbrida (obligatoria)
 
 1. **`@Filterable` como fuente primaria**: si **no** hay modelo, lo anotado basta.
-2. **`FilterableModel` opcional para ajustar/override**: o la entidad implementa `FilterableModel`, o se pasa **explícitamente**. Si hay modelo, **modelo presente ⇒ manda (override)**: `filterableFields()` define el conjunto filtrable (+ rutas nested explícitas); `@Filterable` se sigue escaneando pero **no amplía** un modelo presente; un modelo **explícito gana** sobre el implementado por la entidad; `FilterableModel.none()` ⇒ **nada filtrable**; `filterableFields()` vacío ⇒ **nada filtrable**.
-3. **Resolver con `FilterableFields.of(Class<?>)`** (+ overload `of(Class<?>, FilterableModel)`).
+2. **`FilterableModel` opcional para ajustar/override**: o la entidad implementa `FilterableModel`, o se pasa **explícitamente**. Si hay modelo, **modelo presente ⇒ manda (override)** en `STRICT`: `filterableFields()` define el conjunto filtrable (+ rutas nested explícitas); `@Filterable` se sigue escaneando pero **no amplía** un modelo presente; un modelo **explícito gana** sobre el implementado por la entidad; `FilterableModel.none()` ⇒ **nada filtrable**; `filterableFields()` vacío ⇒ **nada filtrable**. `@NotFilterable` gana siempre, también sobre el modelo.
+3. **Resolver con `FilterableFields.of(Class<?>)`** (+ overloads `of(Class<?>, FilterableModel)` y `of(Class<?>, FilterableModel, FilterPolicy)`).
 
 ### `@Filterable` vs `FilterableModel`
 
@@ -481,11 +529,14 @@ Es **opt-in** y **aditivo, sin breaking**: `DefaultFilterParser` por defecto **n
 Conjunto **inmutable** de campos filtrables de un modelo (copias defensivas; sin Spring):
 
 ```java
-FilterableFields fields = FilterableFields.of(Producto.class);              // @Filterable scan; modelo implementado detectado
+FilterableFields fields = FilterableFields.of(Producto.class);              // @Filterable scan; modelo implementado detectado; politica de @FilterMode o STRICT
 FilterableFields fields2 = FilterableFields.of(Producto.class, model);      // explícito; model == null => solo anotaciones; gana sobre el implementado
+FilterableFields fields3 = FilterableFields.of(Producto.class, model, FilterPolicy.OPEN); // política explícita
+FilterableFields abiertos = FilterableFields.of(Producto.class).withPolicy(FilterPolicy.OPEN); // vista equivalente con otra política
 ```
 
-* `static FilterableFields of(Class<?> entity)`; `static FilterableFields of(Class<?> entity, FilterableModel model)`; `Objects.requireNonNull(entity)`.
+* `static FilterableFields of(Class<?> entity)`; `static FilterableFields of(Class<?> entity, FilterableModel model)`; `static FilterableFields of(Class<?> entity, FilterableModel model, FilterPolicy policy)`; `Objects.requireNonNull(entity)`.
+* `FilterPolicy policy()` / `FilterableFields withPolicy(FilterPolicy policy)` (vista equivalente; `null` ⇒ `STRICT`); `static FilterPolicy policyFromAnnotation(Class<?>)`.
 * `boolean isFilterable(String field)` — resuelve alias; nombre interno; **default-deny**; nested `a.b`; reservados no; conflictos no; tipo no resoluble no; protección contra ciclos.
 * `Set<FilterOperator> allowedOperators(String field)` — operadores permitidos; vacío = nada permitido (campo no filtrable); conjunto completo = sin restricción extra; operadores del **campo hoja** en nested; copia inmutable.
 * `Map<String, String> aliases()` — external → internal; unido; sin duplicar; reservados excluidos; copia inmutable.
@@ -774,8 +825,16 @@ El proyecto utiliza versionado semántico mediante versiones publicadas en Maven
 La versión actual es:
 
 ```text
-2.3.0
+2.4.0
 ```
+
+### Novedades 2.4.0
+
+* `FilterPolicy` (`STRICT` por defecto / `OPEN`), `@FilterMode` en el modelo y `@NotFilterable` (gana siempre, incluso sobre `@Filterable`).
+* `AbstractFilterBuilder`: la clase de entidad se pasa directa al constructor; `policy(FilterPolicy)` como override puntual; default `STRICT` declarado en el builder.
+* `withFilterable(Class<?>)` y `withFilterable(Class<?>, FilterableModel)` quedan deprecados (`@Deprecated(forRemoval = true)`) y siguen funcionando igual durante la minor.
+* `FilterableFields.of(Class, FilterableModel, FilterPolicy)`, `withPolicy(FilterPolicy)` y `policy()`.
+* Tests de `STRICT`/`OPEN`, `@NotFilterable` en campos/getters/records, `@FilterMode` y precedencia de overrides.
 
 ## Migración desde 1.x
 
